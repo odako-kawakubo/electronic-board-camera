@@ -706,10 +706,7 @@
       if (!photo) return;
 
       const nextSelected = !Boolean(photo.selected);
-      const result = await PhotoState.update(photo, (draft) => {
-        draft.selected = nextSelected;
-      });
-      if (!result || !result.ok) showErrorToast("写真の選択状態を保存できませんでした");
+      PhotoState.setSelected(photo, nextSelected);
 
       updatePhotoCount();
       renderPreview();
@@ -728,22 +725,11 @@
 
       const allSelected = photos.every((photo) => photo.selected);
       const nextSelected = !allSelected;
-      let failedCount = 0;
-
-      for (const photo of photos) {
-        const result = await PhotoState.update(photo, (draft) => {
-          draft.selected = nextSelected;
-        });
-        if (!result || !result.ok) failedCount += 1;
-      }
+      PhotoState.setManySelected(photos, nextSelected);
 
       updatePhotoCount();
       renderPreview();
-      if (failedCount) {
-        showErrorToast(`選択状態の保存に失敗：${failedCount}枚`);
-      } else {
-        showToast(nextSelected ? "表示中の写真を全選択しました" : "表示中の写真を全解除しました");
-      }
+      showToast(nextSelected ? "表示中の写真を全選択しました" : "表示中の写真を全解除しました");
     }
 
     function updateSelectAllButton() {

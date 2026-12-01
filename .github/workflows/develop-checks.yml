@@ -1,0 +1,120 @@
+name: Develop checks
+
+on:
+  push:
+    branches: [ develop ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: JavaScript syntax checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          find js -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+          node --check service-worker.js
+
+      - name: App shell reference checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('fs');
+
+          const html = fs.readFileSync('index.html', 'utf8');
+          const sw = fs.readFileSync('service-worker.js', 'utf8');
+
+          const refs = [
+            ...html.matchAll(/(?:src|href)="\.\/([^"#?]+)"/g),
+            ...sw.matchAll(/"\.\/([^"]+)"/g)
+          ].map((match) => match[1]);
+
+          const missing = [...new Set(refs)].filter((path) => !fs.existsSync(path));
+          if (missing.length) {
+            console.error('Missing local references:\n' + missing.join('\n'));
+            process.exit(1);
+          }
+          NODE
+
+      - name: Version consistency checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('fs');
+
+          const version = JSON.parse(fs.readFileSync('version.json', 'utf8')).version;
+          const appVersion = fs.readFileSync('js/app-version.js', 'utf8');
+          const sw = fs.readFileSync('service-worker.js', 'utf8');
+          const manifest = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
+
+          if (!appVersion.includes(`version: "${version}"`)) {
+            throw new Error('app-version.js and version.json are inconsistent');
+          }
+          if (!sw.includes(`electronic-board-camera-v${version}-stable`)) {
+            throw new Error('service-worker.js cache version is inconsistent');
+          }
+          if (manifest.start_url !== './') {
+            throw new Error('manifest start_url must stay version-independent');
+          }
+          NODE
+
+      - name: PWA update regression checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('fs');
+
+          const controller = fs.readFileSync('js/pwa-controller.js', 'utf8');
+          const sw = fs.readFileSync('service-worker.js', 'utf8');
+
+          const requiredControllerTokens = [
+            'UPDATE_REQUEST_TIMEOUT_MS',
+            'WORKER_PREPARE_TIMEOUT_MS',
+            'WORKER_ACTIVATE_TIMEOUT_MS',
+            'registration.waiting',
+            'registration.installing',
+            'worker.postMessage({ type: "SKIP_WAITING" })'
+          ];
+          for (const token of requiredControllerTokens) {
+            if (!controller.includes(token)) {
+              throw new Error(`PWA controller regression: missing ${token}`);
+            }
+          }
+
+          if (!sw.includes('const CORE_FILES = [')) {
+            throw new Error('service worker core precache definition is missing');
+          }
+          if (sw.includes('"./icons/icon-192.png"') || sw.includes('"./icons/icon-512.png"')) {
+            throw new Error('large icons must not block service worker install');
+          }
+          if (sw.includes('"./assets/audio/camera1.mp3.gz"')) {
+            throw new Error('audio files must not block service worker install');
+          }
+          if (sw.includes('then(() => self.skipWaiting())')) {
+            throw new Error('service worker must not auto-activate on install');
+          }
+          if (!sw.includes('cacheFirstAppRequest') || !sw.includes('networkFirstAppRequest')) {
+            throw new Error('split fetch strategies are missing');
+          }
+          NODE

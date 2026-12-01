@@ -65,8 +65,14 @@
       const request = indexedDB.open(DB_NAME, DB_VERSION);
       request.onupgradeneeded = (event) => {
         const db = event.target.result;
+        let photoStore;
         if (!db.objectStoreNames.contains(PHOTO_STORE_NAME)) {
-          db.createObjectStore(PHOTO_STORE_NAME, { keyPath: "id" });
+          photoStore = db.createObjectStore(PHOTO_STORE_NAME, { keyPath: "id" });
+        } else {
+          photoStore = event.target.transaction.objectStore(PHOTO_STORE_NAME);
+        }
+        if (!photoStore.indexNames.contains("caseId")) {
+          photoStore.createIndex("caseId", "caseId", { unique: false });
         }
         if (!db.objectStoreNames.contains(PHOTO_SYNC_STORE_NAME)) {
           db.createObjectStore(PHOTO_SYNC_STORE_NAME, { keyPath: "id" });
@@ -173,6 +179,26 @@
       getAllFromStore(PHOTO_STORE_NAME),
       getAllFromStore(PHOTO_SYNC_STORE_NAME)
     ]);
+    const syncMap = new Map(syncStates.map((state) => [String(state.id || ""), state]));
+    return photos.map((photo) => mergePhotoRecord(photo, syncMap.get(String(photo.id || "")) || null));
+  }
+
+  async function getPhotosByCaseId(caseId) {
+    const id = String(caseId || "");
+    if (!id) return [];
+
+    const db = await openDB();
+    const photos = await new Promise((resolve, reject) => {
+      const tx = db.transaction(PHOTO_STORE_NAME, "readonly");
+      const store = tx.objectStore(PHOTO_STORE_NAME);
+      const req = store.index("caseId").getAll(IDBKeyRange.only(id));
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("案件写真読込を中断しました"));
+    });
+
+    const syncStates = await getAllFromStore(PHOTO_SYNC_STORE_NAME);
     const syncMap = new Map(syncStates.map((state) => [String(state.id || ""), state]));
     return photos.map((photo) => mergePhotoRecord(photo, syncMap.get(String(photo.id || "")) || null));
   }
@@ -337,6 +363,7 @@
 
   window.PhotoStore = Object.freeze({
     getAllPhotos,
+    getPhotosByCaseId,
     getPhoto,
     savePhoto,
     patchSyncState,

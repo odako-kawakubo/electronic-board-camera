@@ -92,12 +92,26 @@
     return registrationPromise;
   }
 
-  function waitForWaitingWorker(registration, timeoutMs = 12000) {
+  const UPDATE_REQUEST_TIMEOUT_MS = 10000;
+  const WORKER_PREPARE_TIMEOUT_MS = 15000;
+  const WORKER_ACTIVATE_TIMEOUT_MS = 8000;
+
+  function withTimeout(promise, timeoutMs, label) {
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        window.setTimeout(() => reject(new Error(`${label} timeout`)), timeoutMs);
+      })
+    ]);
+  }
+
+  function waitForPreparedWorker(registration, timeoutMs = WORKER_PREPARE_TIMEOUT_MS) {
     if (registration?.waiting) return Promise.resolve(registration.waiting);
 
     return new Promise((resolve) => {
       let settled = false;
       let timer = null;
+      const watched = new WeakSet();
 
       const finish = (worker = null) => {
         if (settled) return;
@@ -107,27 +121,61 @@
       };
 
       const watch = (worker) => {
-        if (!worker) return;
+        if (!worker || watched.has(worker)) return;
+        watched.add(worker);
+
+        if (worker.state === "installed") {
+          finish(registration.waiting || worker);
+          return;
+        }
+
         worker.addEventListener("statechange", () => {
           if (worker.state === "installed") finish(registration.waiting || worker);
+          if (worker.state === "redundant") finish(registration.waiting || null);
         });
       };
 
       watch(registration?.installing);
-      registration?.addEventListener("updatefound", () => watch(registration.installing), { once: true });
-      timer = window.setTimeout(() => finish(registration?.waiting || null), timeoutMs);
+      registration?.addEventListener("updatefound", () => watch(registration.installing));
+
+      timer = window.setTimeout(() => {
+        finish(registration?.waiting || null);
+      }, timeoutMs);
     });
   }
 
   async function preparePwaUpdate() {
     const registration = await initializePwa();
-    if (!registration) return null;
-    await registration.update();
-    return waitForWaitingWorker(registration);
+    if (!registration) throw new Error("Service Workerを利用できません。");
+
+    if (registration.waiting) return registration.waiting;
+
+    if (registration.installing) {
+      const installingWorker = await waitForPreparedWorker(registration);
+      if (installingWorker) return installingWorker;
+    }
+
+    try {
+      await withTimeout(
+        registration.update(),
+        UPDATE_REQUEST_TIMEOUT_MS,
+        "Service Worker update"
+      );
+    } catch (error) {
+      console.warn("Service Worker更新要求の完了待ちを打ち切りました。状態確認を続けます。", error);
+    }
+
+    if (registration.waiting) return registration.waiting;
+
+    const preparedWorker = await waitForPreparedWorker(registration);
+    if (preparedWorker) return preparedWorker;
+
+    throw new Error("更新データの準備が時間内に完了しませんでした。");
   }
 
   async function activatePreparedPwaUpdate(worker) {
     if (!worker || !("serviceWorker" in navigator)) return false;
+    if (worker.state === "activated") return true;
 
     return new Promise((resolve) => {
       let settled = false;
@@ -137,13 +185,24 @@
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
-        navigator.serviceWorker.removeEventListener("controllerchange", onChange);
+        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+        worker.removeEventListener("statechange", onWorkerStateChange);
         resolve(value);
       };
 
-      const onChange = () => finish(true);
-      navigator.serviceWorker.addEventListener("controllerchange", onChange);
-      timer = window.setTimeout(() => finish(false), 12000);
+      const onControllerChange = () => finish(true);
+      const onWorkerStateChange = () => {
+        if (worker.state === "activated") finish(true);
+        if (worker.state === "redundant") finish(false);
+      };
+
+      navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+      worker.addEventListener("statechange", onWorkerStateChange);
+
+      timer = window.setTimeout(() => {
+        finish(worker.state === "activated");
+      }, WORKER_ACTIVATE_TIMEOUT_MS);
+
       worker.postMessage({ type: "SKIP_WAITING" });
     });
   }

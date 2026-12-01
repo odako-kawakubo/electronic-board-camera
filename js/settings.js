@@ -212,7 +212,100 @@
     async function reconnectCloudFromSettings() {
       await reconnectMicrosoftOneDrive();
       renderCloudSettings();
-    }    async function retryOneDriveUploadsFromSettings() {
+    }
+
+    function emergencyDataUrlToFile(photo) {
+      const value = String(photo?.dataUrl || "");
+      const commaIndex = value.indexOf(",");
+      if (!value.startsWith("data:") || commaIndex < 0) {
+        throw new Error("写真データを読み込めませんでした。");
+      }
+
+      const header = value.slice(0, commaIndex);
+      const payload = value.slice(commaIndex + 1);
+      const mimeMatch = header.match(/^data:([^;,]+)/);
+      const mimeType = mimeMatch ? mimeMatch[1] : "image/jpeg";
+      const binary = header.includes(";base64") ? atob(payload) : decodeURIComponent(payload);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+      }
+
+      const fileName = String(photo?.fileName || `photo_${photo?.id || Date.now()}.jpg`);
+      return new File([bytes], fileName, { type: mimeType });
+    }
+
+    function emergencyDownloadCurrentCasePhotos(photos) {
+      photos.forEach((photo, index) => {
+        window.setTimeout(() => {
+          const link = document.createElement("a");
+          link.href = photo.dataUrl;
+          link.download = photo.fileName || `photo_${photo.id || index + 1}.jpg`;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }, index * 180);
+      });
+    }
+
+    async function saveCurrentCasePhotosEmergency() {
+      const session = window.CaseSession?.getCurrentSession?.();
+      const caseId = String(session?.id || "").trim();
+      if (!caseId) {
+        showErrorToast("現在の案件を確認できませんでした");
+        return;
+      }
+
+      let photos;
+      try {
+        const allPhotos = await PhotoStore.getAllPhotos();
+        photos = allPhotos
+          .filter((photo) => String(photo?.caseId || "").trim() === caseId && photo?.dataUrl)
+          .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
+      } catch (error) {
+        console.error("現在案件の写真読込に失敗しました", error);
+        showErrorToast("端末内の写真を読み込めませんでした");
+        return;
+      }
+
+      if (!photos.length) {
+        showToast("現在の案件に保存できる写真がありません");
+        return;
+      }
+
+      const subject = String(session?.projectName || "").trim();
+      const caseLabel = [caseId, subject].filter(Boolean).join("　");
+      const confirmed = await AppDialog.confirm({
+        title: "現在案件の写真を保存",
+        message: `${caseLabel}\n\nこの案件の写真 ${photos.length}枚を、選択状態に関係なくすべて端末へ保存します。\n他の案件の写真は含みません。`,
+        okLabel: "保存する",
+        cancelLabel: "キャンセル"
+      });
+      if (!confirmed) return;
+
+      try {
+        if (navigator.share && navigator.canShare) {
+          const files = photos.map(emergencyDataUrlToFile);
+          if (navigator.canShare({ files })) {
+            await navigator.share({
+              files,
+              title: `${caseId} 写真 ${photos.length}枚`
+            });
+            showToast(`${photos.length}枚を保存 / 共有しました`);
+            return;
+          }
+        }
+
+        emergencyDownloadCurrentCasePhotos(photos);
+        showToast(`${photos.length}枚の保存を開始しました`);
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+        console.error("現在案件の緊急保存に失敗しました", error);
+        showErrorToast("写真を保存できませんでした");
+      }
+    }
+
+    async function retryOneDriveUploadsFromSettings() {
       try {
         if (!OneDriveConnection.getState().connected) {
           await OneDriveConnection.refresh({ force: true });
@@ -265,3 +358,4 @@
     window.previewShutterSound = previewShutterSound;
     window.reconnectCloudFromSettings = reconnectCloudFromSettings;
     window.retryOneDriveUploadsFromSettings = retryOneDriveUploadsFromSettings;
+    window.saveCurrentCasePhotosEmergency = saveCurrentCasePhotosEmergency;

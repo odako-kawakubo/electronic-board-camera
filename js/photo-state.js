@@ -4,11 +4,8 @@
  * ============================================================
  * 責務:
  * - capturedPhotosを所有する
- * - 新規追加、更新、削除、DB再読込をPhotoStore成功後だけ画面状態へ確定する
- *
- * 保守上の注意:
- * - 永続正本はPhotoStore / IndexedDB。
- * - 他モジュールはcapturedPhotosを参照してよいが、push/splice/プロパティ変更はPhotoState経由にする。
+ * - 画像本体の永続更新とOneDrive同期情報の軽量更新を分離する
+ * - selectedはUI一時状態としてメモリだけで管理する
  * ============================================================
  */
 
@@ -44,16 +41,18 @@ const capturedPhotos = [];
   async function reload() {
     const photos = await PhotoStore.getAllPhotos();
     photos.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
+    photos.forEach((photo) => { photo.selected = false; });
     capturedPhotos.splice(0, capturedPhotos.length, ...photos);
-    publish({ type: "reload" });
+    publish({ type: "reload", persisted: true });
     return capturedPhotos;
   }
 
   async function addNew(photo) {
     const result = await PhotoStore.savePhoto(photo);
     if (!result || !result.ok) return result || { ok: false, errorName: "UnknownError", errorMessage: "保存できませんでした" };
+    photo.selected = false;
     capturedPhotos.push(photo);
-    publish({ type: "add", photoId: photo.id });
+    publish({ type: "add", photoId: photo.id, persisted: true });
     return result;
   }
 
@@ -68,7 +67,7 @@ const capturedPhotos = [];
       restoreObject(photo, previous);
       return result || { ok: false, errorName: "UnknownError", errorMessage: "保存できませんでした" };
     }
-    publish({ type: "update", photoId: photo.id });
+    publish({ type: "update", photoId: photo.id, persisted: true });
     return result;
   }
 
@@ -90,8 +89,38 @@ const capturedPhotos = [];
       if (isLiveObject) restoreObject(photo, previous);
       return result || { ok: false, errorName: "UnknownError", errorMessage: "保存できませんでした" };
     }
-    if (notify) publish({ type: "patch", photoId: id });
+    if (notify) publish({ type: "patch", photoId: id, persisted: true });
     return result;
+  }
+
+  async function patchSyncById(photoId, patch, { notify = true } = {}) {
+    const id = String(photoId || "");
+    if (!id || !patch || typeof patch !== "object") {
+      return { ok: false, errorName: "InvalidPhotoSyncPatch", errorMessage: "同期情報が不正です" };
+    }
+
+    const result = await PhotoStore.patchSyncState(id, patch);
+    if (!result?.ok) return result || { ok: false, errorName: "UnknownError", errorMessage: "同期情報を保存できませんでした" };
+
+    const photo = capturedPhotos.find((item) => item.id === id) || null;
+    if (photo && result.syncState) Object.assign(photo, result.syncState);
+    if (notify) publish({ type: "sync", photoId: id, persisted: true });
+    return result;
+  }
+
+  function setSelected(photo, selected, { notify = true } = {}) {
+    if (!photo) return { ok: false, errorName: "PhotoNotFound", errorMessage: "写真が見つかりません" };
+    photo.selected = Boolean(selected);
+    if (notify) publish({ type: "selection", photoId: photo.id, persisted: false });
+    return { ok: true };
+  }
+
+  function setManySelected(photos, selected) {
+    const targets = Array.from(photos || []).filter(Boolean);
+    const value = Boolean(selected);
+    targets.forEach((photo) => { photo.selected = value; });
+    publish({ type: "selection-many", photoIds: targets.map((photo) => photo.id), persisted: false });
+    return { ok: true, count: targets.length };
   }
 
   async function deleteMany(photos) {
@@ -112,7 +141,7 @@ const capturedPhotos = [];
       for (let i = capturedPhotos.length - 1; i >= 0; i--) {
         if (deletedIds.has(capturedPhotos[i].id)) capturedPhotos.splice(i, 1);
       }
-      publish({ type: "delete", photoIds: Array.from(deletedIds) });
+      publish({ type: "delete", photoIds: Array.from(deletedIds), persisted: true });
     }
 
     return { ok: failed.length === 0, deletedIds, failed };
@@ -124,6 +153,9 @@ const capturedPhotos = [];
     addNew,
     update,
     patchById,
+    patchSyncById,
+    setSelected,
+    setManySelected,
     deleteMany,
     subscribe
   });

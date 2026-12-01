@@ -256,17 +256,11 @@
         return;
       }
 
-      let photos;
-      try {
-        const allPhotos = await PhotoStore.getAllPhotos();
-        photos = allPhotos
-          .filter((photo) => String(photo?.caseId || "").trim() === caseId && photo?.dataUrl)
-          .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
-      } catch (error) {
-        console.error("現在案件の写真読込に失敗しました", error);
-        showErrorToast("端末内の写真を読み込めませんでした");
-        return;
-      }
+      showToast("現在の案件の写真を確認しています");
+
+      const photos = Array.from(window.PhotoState?.items || [])
+        .filter((photo) => String(photo?.caseId || "").trim() === caseId && photo?.dataUrl)
+        .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
 
       if (!photos.length) {
         showToast("現在の案件に保存できる写真がありません");

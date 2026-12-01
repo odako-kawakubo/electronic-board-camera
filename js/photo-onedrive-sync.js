@@ -78,7 +78,7 @@
 
   async function saveUploadPatch(photo, patch) {
     const merged = aggregatePatch(photo, patch);
-    const result = await PhotoState.patchById(photo.id, merged, { notify: false });
+    const result = await PhotoState.patchSyncById(photo.id, merged, { notify: false });
     if (!result?.ok) {
       const error = new Error(result?.errorMessage || "OneDrive送信結果を端末へ保存できませんでした。");
       error.code = "UPLOAD_METADATA_SAVE_FAILED";
@@ -169,7 +169,13 @@
       [plan.pendingItemIdField]: "",
       [plan.fileNameField]: verified.name || photo[plan.fileNameField] || plan.desiredFileName
     };
-    if (plan.variant === "completed" && verified.name) patch.fileName = verified.name;
+    if (plan.variant === "completed" && verified.name && verified.name !== photo.fileName) {
+      const renamed = await PhotoState.patchById(photo.id, { fileName: verified.name }, { notify: false });
+      if (!renamed?.ok) {
+        throw new Error(renamed?.errorMessage || "OneDrive上の確定ファイル名を端末へ保存できませんでした。");
+      }
+      photo.fileName = verified.name;
+    }
     await saveUploadPatch(photo, patch);
   }
 
@@ -290,19 +296,6 @@
     else console.warn("OneDrive確認済み元画像の端末解放に失敗しました", result);
   }
 
-  async function normalizeLegacyTransientStates() {
-    const photos = await PhotoStore.getAllPhotos();
-    for (const photo of photos) {
-      const patch = {};
-      if (["uploading", "verifying"].includes(String(photo.originalUploadStatus || ""))) patch.originalUploadStatus = "pending";
-      if (["uploading", "verifying"].includes(String(photo.completedUploadStatus || ""))) patch.completedUploadStatus = "pending";
-      if (photo.originalRequired === undefined) {
-        patch.originalRequired = Boolean(photo.baseDataUrl || photo.originalItemId || photo.originalUploadStatus === "uploaded");
-      }
-      if (Object.keys(patch).length) await PhotoState.patchById(photo.id, patch, { notify: false });
-    }
-  }
-
   async function runCaseSync(caseId = "") {
     if (navigator.onLine === false) return { ok:false, reason:"offline", uploaded:0 };
     const connection = OneDriveConnection.getState();
@@ -320,8 +313,7 @@
       return { ok:false, reason:"case-folder-unavailable", uploaded:0 };
     }
 
-    const photos = (await PhotoStore.getAllPhotos())
-      .filter((photo) => String(photo.caseId || "") === String(session.id))
+    const photos = (await PhotoStore.getPhotosByCaseId(session.id))
       .sort((a,b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
 
     const folders = {
@@ -381,10 +373,10 @@
   async function initialize() {
     if (initialized) return;
     initialized = true;
-    await normalizeLegacyTransientStates().catch((error) => {
-      console.warn("旧送信状態の正規化に失敗しました", error);
+    PhotoState.subscribe((change) => {
+      if (change?.persisted === false) return;
+      requestSync();
     });
-    PhotoState.subscribe(requestSync);
     CaseSession.subscribe(requestSync);
     OneDriveConnection.subscribe((state) => {
       if (state?.connected) requestSync();

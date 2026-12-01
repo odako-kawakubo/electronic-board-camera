@@ -180,7 +180,7 @@
 
   async function activatePreparedPwaUpdate(worker) {
     if (!worker || !("serviceWorker" in navigator)) return false;
-    if (worker.state === "activated") return true;
+    if (navigator.serviceWorker.controller === worker) return true;
 
     return new Promise((resolve) => {
       let settled = false;
@@ -195,18 +195,17 @@
         resolve(value);
       };
 
-      const onControllerChange = () => finish(true);
+      const onControllerChange = () => {
+        if (navigator.serviceWorker.controller === worker) finish(true);
+      };
       const onWorkerStateChange = () => {
-        if (worker.state === "activated") finish(true);
         if (worker.state === "redundant") finish(false);
       };
 
       navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
       worker.addEventListener("statechange", onWorkerStateChange);
 
-      timer = window.setTimeout(() => {
-        finish(worker.state === "activated");
-      }, WORKER_ACTIVATE_TIMEOUT_MS);
+      timer = window.setTimeout(() => finish(false), WORKER_ACTIVATE_TIMEOUT_MS);
 
       worker.postMessage({ type: "SKIP_WAITING" });
     });
@@ -303,8 +302,8 @@
 
       if (updateMessage) updateMessage.textContent = "アップデートを適用しています…";
       const switched = await activatePreparedPwaUpdate(worker);
-      if (!switched && worker) {
-        console.warn("Service Worker切替完了を確認できませんでした。通常reloadを続行します。");
+      if (!switched) {
+        throw new Error("Service Workerの切替完了を確認できませんでした。");
       }
 
       location.reload();

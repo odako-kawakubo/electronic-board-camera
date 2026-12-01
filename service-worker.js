@@ -1,11 +1,12 @@
 /*
- * v67.0 Service Worker
- * 最新版優先 + 圏外時は直近キャッシュから起動する。
+ * v67.1.1 Service Worker
+ * 更新時は起動に必要なコアだけを先に準備し、
+ * アイコン・撮影音などは利用時にキャッシュする。
  */
-const APP_CACHE = "electronic-board-camera-v67.0-stable";
+const APP_CACHE = "electronic-board-camera-v67.1.1-stable";
 const APP_CACHE_PREFIX = "electronic-board-camera-";
 
-const APP_FILES = [
+const CORE_FILES = [
   "./",
   "./index.html",
   "./styles/app.css",
@@ -22,10 +23,6 @@ const APP_FILES = [
   "./js/onedrive-connection.js",
   "./js/onedrive-status-ui.js",
   "./assets/microsoft-symbol.svg",
-  "./assets/audio/camera1.mp3.gz",
-  "./assets/audio/camera2.mp3.gz",
-  "./assets/audio/click.mp3.gz",
-  "./assets/audio/chime.mp3.gz",
   "./js/ui-dialog.js",
   "./js/help.js",
   "./js/tutorial.js",
@@ -47,15 +44,32 @@ const APP_FILES = [
   "./js/photo-album.js",
   "./js/photo-viewer.js",
   "./js/storage-manager.js",
-  "./js/pwa-controller.js",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./js/pwa-controller.js"
 ];
 
 function appCacheKey(request) {
   const url = new URL(request.url);
   url.search = "";
   return new Request(url.toString(), { method: "GET" });
+}
+
+async function precacheCoreFiles() {
+  const cache = await caches.open(APP_CACHE);
+  await Promise.all(CORE_FILES.map(async (path) => {
+    const request = new Request(path, { cache: "reload" });
+    const response = await fetch(request);
+    if (!response.ok) {
+      throw new Error(`precache failed: ${path} (${response.status})`);
+    }
+    await cache.put(appCacheKey(request), response);
+  }));
+}
+
+function shouldUseNetworkFirst(request, url) {
+  if (request.mode === "navigate") return true;
+  return url.pathname.endsWith("/version.json")
+    || url.pathname.endsWith("/manifest.json")
+    || url.pathname.endsWith("/index.html");
 }
 
 async function networkFirstAppRequest(request) {
@@ -76,8 +90,19 @@ async function networkFirstAppRequest(request) {
   }
 }
 
+async function cacheFirstAppRequest(request) {
+  const cache = await caches.open(APP_CACHE);
+  const cacheKey = appCacheKey(request);
+  const cached = await cache.match(cacheKey);
+  if (cached) return cached;
+
+  const response = await fetch(request);
+  if (response && response.ok) await cache.put(cacheKey, response.clone());
+  return response;
+}
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(APP_CACHE).then((cache) => cache.addAll(APP_FILES)));
+  event.waitUntil(precacheCoreFiles());
 });
 
 self.addEventListener("message", (event) => {
@@ -103,5 +128,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  event.respondWith(networkFirstAppRequest(request));
+  event.respondWith(
+    shouldUseNetworkFirst(request, url)
+      ? networkFirstAppRequest(request)
+      : cacheFirstAppRequest(request)
+  );
 });

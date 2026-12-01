@@ -92,6 +92,7 @@
     return registrationPromise;
   }
 
+  const REGISTRATION_TIMEOUT_MS = 8000;
   const UPDATE_REQUEST_TIMEOUT_MS = 10000;
   const WORKER_PREPARE_TIMEOUT_MS = 15000;
   const WORKER_ACTIVATE_TIMEOUT_MS = 8000;
@@ -145,7 +146,11 @@
   }
 
   async function preparePwaUpdate() {
-    const registration = await initializePwa();
+    const registration = await withTimeout(
+      initializePwa(),
+      REGISTRATION_TIMEOUT_MS,
+      "Service Worker registration"
+    );
     if (!registration) throw new Error("Service Workerを利用できません。");
 
     if (registration.waiting) return registration.waiting;

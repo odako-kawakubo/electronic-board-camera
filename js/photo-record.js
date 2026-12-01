@@ -10,6 +10,7 @@
  * - ここでは保存しない。保存正本はPhotoStore。
  * - UIや撮影処理を持たない。
  * - original/completedのOneDrive参照とpending metadataもここで初期化する。
+ * - selectedはPhotoStateのUI一時状態であり、永続レコードには含めない。
  * ============================================================
  */
 
@@ -67,7 +68,6 @@
       uploadedAt: "",
       oneDriveItemId: "",
       isSection: Boolean(options.isSection),
-      selected: false,
       createdAt
     };
 

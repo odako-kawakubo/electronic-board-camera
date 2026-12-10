@@ -1,9 +1,9 @@
 /*
- * v67.1.4 Service Worker
+ * v67.1.5 Service Worker
  * 更新時は起動に必要なコアだけを先に準備し、
  * アイコン・撮影音などは利用時にキャッシュする。
  */
-const APP_CACHE = "electronic-board-camera-v67.1.4-stable";
+const APP_CACHE = "electronic-board-camera-v67.1.5-stable";
 const APP_CACHE_PREFIX = "electronic-board-camera-";
 
 const CORE_FILES = [

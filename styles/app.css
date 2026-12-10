@@ -2061,12 +2061,12 @@
     }
     #boardEditOverlay.board-edit-single-field #boardEditPhotoStage {
       height: auto;
-      max-height: min(36dvh, 220px);
+      max-height: calc(var(--app-vh) * 0.36);
       flex: 0 0 auto;
     }
     #boardEditOverlay.board-edit-single-field #boardEditCanvasWrap {
-      width: min(100%, 48dvw);
-      max-height: min(36dvh, 220px);
+      /* 横幅で縮小し、Canvasと看板の縦横比を崩さない。 */
+      width: min(100%, 350px, calc(var(--app-vh) * 0.58));
     }
     .board-edit-history-inline { display: flex; gap: 6px; }
     .board-edit-history-inline button,

@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { readFileSync } from "node:fs";
+const data = new Map();
+const sessions = {
+  OLD:{id:"OLD",createdAt:"2026-08-01T00:00:00Z"},
+  CURRENT:{id:"CURRENT",createdAt:"2026-11-01T00:00:00Z"},
+  PENDING:{id:"PENDING",createdAt:"2026-09-01T00:00:00Z"},
+  UNKNOWN:{id:"UNKNOWN",createdAt:"2026-10-01T00:00:00Z"},
+  EMPTY:{id:"EMPTY",createdAt:"2026-07-01T00:00:00Z"}
+};
+data.set("electronic-board-camera-case-session-map-v1",JSON.stringify(sessions));
+data.set("electronic-board-camera-sampling-name-history-v2",JSON.stringify({OLD:["壁"],CURRENT:["天井"]}));
+data.set("electronic-board-camera-board-form-v2:OLD","board");
+const localStorage = {
+  getItem:k=>data.has(k)?data.get(k):null,
+  setItem:(k,v)=>data.set(k,String(v)),
+  removeItem:k=>data.delete(k)
+};
+const photos = [
+  {id:"1",caseId:"OLD",createdAt:"2026-08-01T10:00:00Z",dataUrl:"data:image/png;base64,AAAA",originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"verified-1"},
+  {id:"2",caseId:"CURRENT",originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"verified-2"},
+  {id:"3",caseId:"PENDING",originalRequired:false,completedUploadStatus:"pending"},
+  {id:"4",caseId:"UNKNOWN",originalRequired:true,originalUploadStatus:"uploaded",originalItemId:"",completedUploadStatus:"uploaded",completedItemId:"4"},
+  {id:"legacy",subject:"OLD",originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"legacy"}
+];
+let locked=false, busy=false, fail=false, deleted=[];
+const sync = {
+  getLiveState:()=>"",
+  beginLocalCleanup:()=>{
+    if(busy||locked)return null;
+    locked=true;return()=>{locked=false};
+  }
+};
+const PhotoState = {deleteMany:async(targets)=>{
+  const failed=[];
+  for(const p of targets){
+    if(fail && p.id==="1"){failed.push({photo:p,error:new Error("storage")});continue;}
+    deleted.push(p.id);
+    photos.splice(photos.indexOf(p),1);
+  }
+  return {ok:failed.length===0,failed};
+}};
+const mockEl={addEventListener(){},classList:{add(){},remove(){}},replaceChildren(){},appendChild(){},set textContent(v){},get textContent(){return""}};
+const context={window:{},document:{getElementById:()=>mockEl},localStorage,PhotoStore:{getAllPhotos:async()=>photos.slice()},PhotoState,PhotoOneDriveSync:sync,CaseSession:{getCurrentSession:()=>({id:"CURRENT"})},AppDialog:{confirm:async()=>true},console};
+vm.runInNewContext(readFileSync(new URL("../js/case-cleanup.js",import.meta.url),"utf8"),context);
+const api=context.window.CaseCleanup;
+let list=await api.inspectCandidates();
+const by=id=>list.find(x=>x.id===id);
+assert.equal(by("OLD").canDelete,true);
+assert.equal(by("EMPTY").canDelete,true);
+for(const id of ["CURRENT","PENDING","UNKNOWN"])assert.equal(by(id).canDelete,false,id);
+assert.equal(by("OLD").photos.length,1);
+assert.equal(by("OLD").bytes,3);
+assert.ok(!list.some(x=>x.id==="legacy"));
+busy=true;await assert.rejects(api.deleteOne("OLD"));busy=false;
+assert.equal(photos.length,5);
+fail=true;await assert.rejects(api.deleteOne("OLD"));fail=false;
+assert.ok(data.has("electronic-board-camera-board-form-v2:OLD"));
+assert.ok(JSON.parse(data.get("electronic-board-camera-case-session-map-v1")).OLD);
+await api.deleteOne("OLD");
+assert.equal(locked,false);
+assert.deepEqual(deleted,["1"]);
+assert.ok(!photos.some(p=>p.id==="1"));
+assert.ok(!JSON.parse(data.get("electronic-board-camera-case-session-map-v1")).OLD);
+assert.ok(!data.has("electronic-board-camera-board-form-v2:OLD"));
+assert.ok(!JSON.parse(data.get("electronic-board-camera-sampling-name-history-v2")).OLD);
+assert.ok(JSON.parse(data.get("electronic-board-camera-sampling-name-history-v2")).CURRENT);
+list=await api.inspectCandidates();
+assert.ok(!list.some(x=>x.id==="OLD"));
+assert.ok(!deleted.includes("legacy"));
+console.log("Case cleanup guards, partial failure, local metadata, legacy safety PASS");

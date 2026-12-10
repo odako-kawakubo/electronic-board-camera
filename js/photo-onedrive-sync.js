@@ -16,6 +16,7 @@
 
   let initialized = false;
   let running = false;
+  let cleanupLocked = false;
   let rerunRequested = false;
   let scheduleTimer = null;
   const liveStates = new Map();
@@ -340,6 +341,7 @@
   let rerunCaseId = "";
 
   async function drain(caseId = "") {
+    if (cleanupLocked) return { ok:false, reason:"local-cleanup", uploaded:0 };
     if (running) {
       rerunRequested = true;
       if (caseId) rerunCaseId = String(caseId);
@@ -363,7 +365,7 @@
   }
 
   function requestSync() {
-    if (scheduleTimer) return;
+    if (cleanupLocked || scheduleTimer) return;
     scheduleTimer = window.setTimeout(() => {
       scheduleTimer = null;
       void drain();
@@ -389,6 +391,13 @@
 
   window.PhotoOneDriveSync = Object.freeze({
     initialize,
+    getLiveState,
+    beginLocalCleanup: () => {
+      if (running || cleanupLocked) return null;
+      cleanupLocked = true;
+      if (scheduleTimer) { clearTimeout(scheduleTimer); scheduleTimer = null; }
+      return () => { cleanupLocked = false; requestSync(); };
+    },
     requestSync,
     syncCurrentCaseNow: () => drain(""),
     syncCaseNow: (caseId) => drain(caseId),

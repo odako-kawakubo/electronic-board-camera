@@ -472,6 +472,7 @@
       </div>
       <button class="settings-update-button" type="button" onclick="refreshStorageStatusUI()">保存状態を再確認</button>
       <button class="settings-update-button" type="button" onclick="saveCurrentCasePhotosEmergency()">現在の案件の写真をすべて端末へ保存</button>
+      <button class="settings-update-button" type="button" onclick="openCaseCleanup()">過去案件を端末から整理</button>
 
       <div class="settings-section-title">📱 端末</div>
       <div class="settings-version-box">
@@ -680,6 +681,19 @@
     </div>
   </div>
 
+  <div id="caseCleanupModal" class="update-modal case-cleanup-modal" role="dialog" aria-modal="true" aria-label="端末内の過去案件を整理">
+    <div class="update-card case-cleanup-card">
+      <h3>端末内の過去案件を整理</h3>
+      <p>最終撮影日が古い順に表示します。未送信・現在の案件は削除できません。OneDrive側は削除しません。</p>
+      <div id="caseCleanupList" class="case-cleanup-list"></div>
+      <div id="caseCleanupFeedback" class="case-cleanup-feedback" role="status"></div>
+      <div class="update-actions">
+        <button id="caseCleanupCloseButton" type="button">閉じる</button>
+        <button id="caseCleanupDeleteButton" class="primary" type="button" disabled>選択案件を削除</button>
+      </div>
+    </div>
+  </div>
+
   <div id="updateModal" class="update-modal" aria-modal="true" role="dialog">
     <div class="update-card">
       <h3>アップデート</h3>
@@ -722,6 +736,7 @@
   <script src="./js/photo-album.js"></script>
   <script src="./js/photo-viewer.js"></script>
   <script src="./js/storage-manager.js"></script>
+  <script src="./js/case-cleanup.js"></script>
   <script src="./js/app-version.js"></script>
   <script src="./js/pwa-controller.js"></script>
 </body>

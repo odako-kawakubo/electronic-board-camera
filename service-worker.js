@@ -1,5 +1,5 @@
 /*
- * v67.1.7 Service Worker
+ * v67.1.8 Service Worker
  * 更新時は起動に必要なコアだけを先に準備し、
  * アイコン・撮影音などは利用時にキャッシュする。
  */
@@ -44,6 +44,7 @@ const CORE_FILES = [
   "./js/photo-album.js",
   "./js/photo-viewer.js",
   "./js/storage-manager.js",
+  "./js/case-cleanup.js",
   "./js/pwa-controller.js"
 ];
 

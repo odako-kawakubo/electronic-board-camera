@@ -106,108 +106,100 @@
     ]);
   }
 
-  function waitForPreparedWorker(registration, timeoutMs = WORKER_PREPARE_TIMEOUT_MS) {
-    if (registration?.waiting) return Promise.resolve(registration.waiting);
 
+  // SW が waiting を経ずに active になった場合も検出する。
+  // active が元から存在するだけでは更新完了とは見なさない。
+  function waitForPreparedWorker(registration, originalController, timeoutMs = WORKER_PREPARE_TIMEOUT_MS) {
+    if (registration.waiting) return Promise.resolve({ worker: registration.waiting });
     return new Promise((resolve) => {
       let settled = false;
-      let timer = null;
-      const watched = new WeakSet();
-
-      const finish = (worker = null) => {
-        if (settled) return;
-        settled = true;
-        if (timer) clearTimeout(timer);
-        resolve(worker);
-      };
-
+      const watched = new Set();
       const watch = (worker) => {
         if (!worker || watched.has(worker)) return;
         watched.add(worker);
-
-        if (worker.state === "installed") {
-          finish(registration.waiting || worker);
-          return;
-        }
-
-        worker.addEventListener("statechange", () => {
-          if (worker.state === "installed") finish(registration.waiting || worker);
-          if (worker.state === "redundant") finish(registration.waiting || null);
-        });
+        worker.addEventListener("statechange", check);
       };
-
-      watch(registration?.installing);
-      registration?.addEventListener("updatefound", () => watch(registration.installing));
-
-      timer = window.setTimeout(() => {
-        finish(registration?.waiting || null);
-      }, timeoutMs);
+      const check = () => {
+        watch(registration.installing);
+        if (registration.waiting) finish({ worker: registration.waiting });
+        else if (registration.installing?.state === "installed") {
+          finish({ worker: registration.waiting || registration.installing });
+        } else if (navigator.serviceWorker.controller &&
+          navigator.serviceWorker.controller !== originalController &&
+          navigator.serviceWorker.controller === registration.active) {
+          finish({ alreadyActive: true });
+        }
+      };
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        registration.removeEventListener("updatefound", check);
+        navigator.serviceWorker.removeEventListener("controllerchange", check);
+        for (const w of watched) w.removeEventListener("statechange", check);
+        window.clearInterval(interval);
+        window.clearTimeout(timer);
+        resolve(result);
+      };
+      registration.addEventListener("updatefound", check);
+      navigator.serviceWorker.addEventListener("controllerchange", check);
+      const interval = window.setInterval(check, 200);
+      const timer = window.setTimeout(() => finish(null), timeoutMs);
+      check();
     });
   }
 
   async function preparePwaUpdate() {
     const registration = await withTimeout(
-      initializePwa(),
-      REGISTRATION_TIMEOUT_MS,
-      "Service Worker registration"
+      initializePwa(), REGISTRATION_TIMEOUT_MS, "Service Worker登録"
     );
-    if (!registration) throw new Error("Service Workerを利用できません。");
+    if (!registration) throw new Error("Service Workerを登録できませんでした。");
+    if (registration.waiting) return { worker: registration.waiting };
 
-    if (registration.waiting) return registration.waiting;
-
-    if (registration.installing) {
-      const installingWorker = await waitForPreparedWorker(registration);
-      if (installingWorker) return installingWorker;
-    }
-
+    const originalController = navigator.serviceWorker.controller;
+    let updateError = null;
     try {
-      await withTimeout(
-        registration.update(),
-        UPDATE_REQUEST_TIMEOUT_MS,
-        "Service Worker update"
-      );
+      await withTimeout(registration.update(), UPDATE_REQUEST_TIMEOUT_MS, "更新要求");
     } catch (error) {
-      console.warn("Service Worker更新要求の完了待ちを打ち切りました。状態確認を続けます。", error);
+      updateError = error;
+      console.warn("更新要求が完了しませんでした。準備状態を再確認します。", error);
     }
-
-    if (registration.waiting) return registration.waiting;
-
-    const preparedWorker = await waitForPreparedWorker(registration);
-    if (preparedWorker) return preparedWorker;
-
-    throw new Error("更新データの準備が時間内に完了しませんでした。");
+    if (registration.waiting) return { worker: registration.waiting };
+    // update() 後に installing / waiting / controller を監視。
+    const prepared = await waitForPreparedWorker(registration, originalController);
+    if (prepared) return prepared;
+    if (updateError) throw new Error("更新要求が完了しませんでした（通信または時間切れ）。");
+    throw new Error("更新データの準備が完了しませんでした（Service Workerのインストール待ち）。");
   }
 
   async function activatePreparedPwaUpdate(worker) {
     if (!worker || !("serviceWorker" in navigator)) return false;
     if (navigator.serviceWorker.controller === worker) return true;
-
+    if (worker.state === "redundant") return false;
     return new Promise((resolve) => {
-      let settled = false;
-      let timer = null;
-
-      const finish = (value) => {
-        if (settled) return;
-        settled = true;
-        if (timer) clearTimeout(timer);
-        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
-        worker.removeEventListener("statechange", onWorkerStateChange);
-        resolve(value);
-      };
-
-      const onControllerChange = () => {
+      let finished = false;
+      const check = () => {
         if (navigator.serviceWorker.controller === worker) finish(true);
+        else if (worker.state === "redundant") finish(false);
       };
-      const onWorkerStateChange = () => {
-        if (worker.state === "redundant") finish(false);
+      const finish = (ok) => {
+        if (finished) return;
+        finished = true;
+        navigator.serviceWorker.removeEventListener("controllerchange", check);
+        worker.removeEventListener("statechange", check);
+        window.clearInterval(interval);
+        window.clearTimeout(timer);
+        resolve(ok);
       };
-
-      navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
-      worker.addEventListener("statechange", onWorkerStateChange);
-
-      timer = window.setTimeout(() => finish(false), WORKER_ACTIVATE_TIMEOUT_MS);
-
-      worker.postMessage({ type: "SKIP_WAITING" });
+      navigator.serviceWorker.addEventListener("controllerchange", check);
+      worker.addEventListener("statechange", check);
+      // iOSで controllerchange が欠落しても制御元の変化を確認する。
+      const interval = window.setInterval(check, 200);
+      const timer = window.setTimeout(() => { check(); if (!finished) finish(false); }, WORKER_ACTIVATE_TIMEOUT_MS);
+      check();
+      if (!finished) {
+        try { worker.postMessage({ type: "SKIP_WAITING" }); }
+        catch (error) { console.warn("切替要求に失敗しました", error); finish(false); }
+      }
     });
   }
 
@@ -298,22 +290,23 @@
       sessionStorage.setItem(UPDATE_VERIFY_KEY, JSON.stringify(latest));
 
       if (updateMessage) updateMessage.textContent = "アップデートをダウンロードしています…";
-      const worker = await preparePwaUpdate();
+      const prepared = await preparePwaUpdate();
 
       if (updateMessage) updateMessage.textContent = "アップデートを適用しています…";
-      const switched = await activatePreparedPwaUpdate(worker);
-      if (!switched) {
-        throw new Error("Service Workerの切替完了を確認できませんでした。");
+      if (!prepared.alreadyActive) {
+        const switched = await activatePreparedPwaUpdate(prepared.worker);
+        if (!switched) throw new Error("Service Workerの切替を確認できませんでした。");
       }
-
+      // 実際の成功判定は再読み込み後のバージョン照合で行う。
       location.reload();
     } catch (error) {
       sessionStorage.removeItem(UPDATE_VERIFY_KEY);
       console.error("アプリをアップデートできませんでした", error);
       if (updateMessage) {
-        updateMessage.innerHTML =
-          "アップデートできませんでした。<br>" +
-          "通信状態を確認して、もう一度お試しください。";
+        updateMessage.textContent =
+          "アップデートできませんでした。原因：" +
+          (error instanceof Error ? error.message : "不明なエラー") +
+          " Safariでレビュー版を開き直して再度お試しください。";
       }
       renderUpdateActions(false);
     }
@@ -337,9 +330,9 @@
 
     if (updateMessage) {
       updateMessage.innerHTML =
-        "アップデートを確認できませんでした。<br><br>" +
-        "Safariでこのアプリを直接開いて、もう一度アップデートしてください。<br>" +
-        "それでも切り替わらない場合は、ホーム画面のアプリを終了して開き直してください。";
+        "更新後も旧バージョンです。<br><br>" +
+        "Safariでレビュー版を直接開いて再読み込みしてください。<br>" +
+        "端末内の写真や案件データを削除する必要はありません。";
     }
     renderUpdateActions(false);
     openUpdatePrompt();

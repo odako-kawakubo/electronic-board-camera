@@ -78,6 +78,9 @@ jobs:
           }
           NODE
 
+      - name: PWA lifecycle behavior checks
+        run: node tests/pwa-update-lifecycle.mjs
+
       - name: PWA update regression checks
         shell: bash
         run: |

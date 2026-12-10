@@ -44,7 +44,7 @@ function scenario(kind) {
     async register() { return registration; }
   });
   const registration = emitter({
-    waiting: kind === "already" ? null : nextWorker,
+    waiting: ["already", "no-worker"].includes(kind) ? null : nextWorker,
     installing: null,
     active: oldWorker,
     async update() {
@@ -57,6 +57,7 @@ function scenario(kind) {
     }
   });
   const store = new Map();
+  let domReady = null;
   let reloads = 0;
   const timers = new Map();
   let id = 1;
@@ -81,7 +82,7 @@ function scenario(kind) {
     },
     document: {
       getElementById(id) { return elems[id] || null; },
-      addEventListener() {}
+      addEventListener(name, callback) { if (name === "DOMContentLoaded") domReady = callback; }
     },
     navigator: { serviceWorker },
     location: { reload() { reloads++; } },
@@ -94,24 +95,24 @@ function scenario(kind) {
   };
   ctx.window.window = ctx.window;
   vm.runInNewContext(source, ctx, { filename: "pwa-controller.js" });
-  return { ctx, updateMessage, store, get reloads() { return reloads; }, cleanup() {
+  return { ctx, updateMessage, store, runOnLoad: () => domReady?.(), get reloads() { return reloads; }, cleanup() {
     for (const timer of timers.values()) { clearTimeout(timer); clearInterval(timer); }
   } };
 }
 
-for (const kind of ["waiting", "already", "stalled"]) {
+for (const kind of ["waiting", "already", "stalled", "no-worker"]) {
   const s = scenario(kind);
   try {
     await s.ctx.window.applyAppUpdate();
-    if (kind === "stalled") {
-      assert.equal(s.reloads, 0, "failed activation must not claim success");
-      assert.match(s.updateMessage.textContent, /切替を確認できませんでした/);
-      assert.doesNotMatch(s.updateMessage.textContent, /通信状態を確認して/);
-      assert.equal(s.store.size, 0, "failed update clears pending verification");
-    } else {
-      assert.equal(s.reloads, 1, kind + " should reload once");
-      assert.ok(s.store.has("boardCameraExpectedRevisionAfterReload"));
-    }
+    assert.equal(s.reloads, 1, kind + " should reload exactly once, including SW transition timeout");
+    assert.ok(s.store.has("boardCameraExpectedRevisionAfterReload"));
+    assert.doesNotMatch(s.updateMessage.textContent, /通信状態を確認して/);
+    // reload後に旧ビルドなら成功と表示しない。無限再試行も行わない。
+    s.runOnLoad();
+    await new Promise(resolve => setTimeout(resolve, 3));
+    assert.match(s.updateMessage.textContent, /更新後も旧バージョン/);
+    assert.equal(s.store.size, 0, "pending verification cleared on next startup");
+    assert.equal(s.reloads, 1, "verification never enters reload loop");
     console.log("PASS", kind);
   } finally { s.cleanup(); }
 }

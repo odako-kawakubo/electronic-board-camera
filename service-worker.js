@@ -1,9 +1,9 @@
 /*
- * v67.1.8 Service Worker
+ * v67.1.9 Service Worker
  * 更新時は起動に必要なコアだけを先に準備し、
  * アイコン・撮影音などは利用時にキャッシュする。
  */
-const APP_CACHE = "electronic-board-camera-v67.1.8-stable";
+const APP_CACHE = "electronic-board-camera-v67.1.9-stable";
 const APP_CACHE_PREFIX = "electronic-board-camera-";
 
 const CORE_FILES = [
@@ -66,17 +66,11 @@ async function precacheCoreFiles() {
   }));
 }
 
-function shouldUseNetworkFirst(request, url) {
-  if (request.mode === "navigate") return true;
-  return url.pathname.endsWith("/version.json")
-    || url.pathname.endsWith("/manifest.json")
-    || url.pathname.endsWith("/index.html");
-}
-
+// しらべ同様、オンラインでは常に最新の同一オリジン資材を取得する。
+// 圏外では直近に保存された資材から起動する。案件写真や端末DBは触らない。
 async function networkFirstAppRequest(request) {
   const cache = await caches.open(APP_CACHE);
   const cacheKey = appCacheKey(request);
-
   try {
     const response = await fetch(request);
     if (response && response.ok) await cache.put(cacheKey, response.clone());
@@ -85,21 +79,11 @@ async function networkFirstAppRequest(request) {
     const cached = await cache.match(cacheKey);
     if (cached) return cached;
     if (request.mode === "navigate") {
-      return (await cache.match("./index.html")) || (await cache.match("./"));
+      const shell = await cache.match("./index.html") || await cache.match("./");
+      if (shell) return shell;
     }
     throw error;
   }
-}
-
-async function cacheFirstAppRequest(request) {
-  const cache = await caches.open(APP_CACHE);
-  const cacheKey = appCacheKey(request);
-  const cached = await cache.match(cacheKey);
-  if (cached) return cached;
-
-  const response = await fetch(request);
-  if (response && response.ok) await cache.put(cacheKey, response.clone());
-  return response;
 }
 
 self.addEventListener("install", (event) => {
@@ -130,8 +114,6 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    shouldUseNetworkFirst(request, url)
-      ? networkFirstAppRequest(request)
-      : cacheFirstAppRequest(request)
+    networkFirstAppRequest(request)
   );
 });

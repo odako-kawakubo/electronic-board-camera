@@ -84,6 +84,9 @@ jobs:
       - name: PWA lifecycle behavior checks
         run: node tests/pwa-update-lifecycle.mjs
 
+      - name: Network-first offline fallback behavior checks
+        run: node tests/sw-cache-strategy.mjs
+
       - name: PWA update regression checks
         shell: bash
         run: |
@@ -95,9 +98,8 @@ jobs:
           const sw = fs.readFileSync('service-worker.js', 'utf8');
 
           const requiredControllerTokens = [
-            'UPDATE_REQUEST_TIMEOUT_MS',
-            'WORKER_PREPARE_TIMEOUT_MS',
-            'WORKER_ACTIVATE_TIMEOUT_MS',
+            'UPDATE_TIMEOUT_MS',
+            'ACTIVATE_TIMEOUT_MS',
             'registration.waiting',
             'registration.installing',
             'worker.postMessage({ type: "SKIP_WAITING" })'
@@ -120,7 +122,7 @@ jobs:
           if (sw.includes('then(() => self.skipWaiting())')) {
             throw new Error('service worker must not auto-activate on install');
           }
-          if (!sw.includes('cacheFirstAppRequest') || !sw.includes('networkFirstAppRequest')) {
-            throw new Error('split fetch strategies are missing');
+          if (!sw.includes('networkFirstAppRequest') || sw.includes('cacheFirstAppRequest') || sw.includes('shouldUseNetworkFirst')) {
+            throw new Error('network-first app asset strategy must replace obsolete cache-first branching');
           }
           NODE

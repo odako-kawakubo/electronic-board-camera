@@ -359,7 +359,11 @@
         </div>
         <div class="board-form-field" data-board-field="room">
           <label id="boardEditRoomLabel" for="boardEditRoom">部屋No.／採取箇所名（改行可）</label>
-          <textarea id="boardEditRoom" rows="2"></textarea>
+          <div class="board-edit-room-entry">
+            <textarea id="boardEditRoom" rows="2"></textarea>
+            <button id="boardEditRoomHistoryButton" type="button" title="この案件の採取箇所履歴" aria-label="採取箇所名の入力履歴を表示" aria-controls="boardEditRoomHistory" aria-expanded="false" hidden>履歴</button>
+          </div>
+          <div id="boardEditRoomHistory" class="board-edit-room-history" role="group" aria-label="採取箇所名の入力履歴" hidden></div>
         </div>
         <div class="board-form-two">
           <div class="board-form-field" data-board-field="sample">

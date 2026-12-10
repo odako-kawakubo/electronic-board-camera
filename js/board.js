@@ -16,6 +16,8 @@
     const boardEditSubject = document.getElementById("boardEditSubject");
     const boardEditAddress = document.getElementById("boardEditAddress");
     const boardEditRoom = document.getElementById("boardEditRoom");
+    const boardEditRoomHistoryButton = document.getElementById("boardEditRoomHistoryButton");
+    const boardEditRoomHistory = document.getElementById("boardEditRoomHistory");
     const boardEditSample = document.getElementById("boardEditSample");
     const boardEditDate = document.getElementById("boardEditDate");
     const boardEditStatus = document.getElementById("boardEditStatus");
@@ -528,10 +530,62 @@
       if (boardEditDraft) boardEditDraft.status = next;
     }
 
+    function closeBoardEditRoomHistory() {
+      if (boardEditRoomHistory) boardEditRoomHistory.hidden = true;
+      if (boardEditRoomHistoryButton) boardEditRoomHistoryButton.setAttribute("aria-expanded", "false");
+    }
+
+    function refreshBoardEditRoomHistory() {
+      if (!boardEditRoomHistoryButton || !boardEditRoomHistory) return;
+      const isSampling = boardEditModeSelect.value === "sampling";
+      boardEditRoomHistoryButton.hidden = !isSampling;
+      closeBoardEditRoomHistory();
+      boardEditRoomHistory.replaceChildren();
+    }
+
+    function openBoardEditRoomHistory() {
+      if (!boardEditRoomHistory || !boardEditRoomHistoryButton || boardEditRoomHistoryButton.hidden) return;
+      if (!boardEditRoomHistory.hidden) {
+        closeBoardEditRoomHistory();
+        return;
+      }
+      const names = typeof getSamplingNameHistoryForCurrentCase === "function"
+        ? getSamplingNameHistoryForCurrentCase()
+        : [];
+      boardEditRoomHistory.replaceChildren();
+      if (!names.length) {
+        const empty = document.createElement("span");
+        empty.className = "board-edit-room-history-empty";
+        empty.textContent = "この案件の履歴はまだありません";
+        boardEditRoomHistory.appendChild(empty);
+      } else {
+        names.forEach((name) => {
+          const option = document.createElement("button");
+          option.type = "button";
+          option.className = "board-edit-room-history-item";
+          option.textContent = name;
+          option.addEventListener("click", () => {
+            boardEditRoom.value = name;
+            readBoardEditForm();
+            selectBoardEditField("room");
+            scheduleBoardEditCanvasRender();
+            pushBoardEditHistoryDebounced();
+            closeBoardEditRoomHistory();
+          });
+          boardEditRoomHistory.appendChild(option);
+        });
+      }
+      // キーボードと候補リストを重ねず、小さな履歴一覧だけ表示する。
+      if (document.activeElement === boardEditRoom) boardEditRoom.blur();
+      boardEditRoomHistory.hidden = false;
+      boardEditRoomHistoryButton.setAttribute("aria-expanded", "true");
+    }
+
     function updateBoardEditModeLabels() {
       const sampling = boardEditModeSelect.value === "sampling";
       const label = sampling ? "サンプリング" : "調査";
       boardEditRoomLabel.textContent = sampling ? "採取箇所名（改行可）" : "部屋No.（改行可）";
+      refreshBoardEditRoomHistory();
 
       if (editBoardModeButton) {
         editBoardModeButton.textContent = label;
@@ -668,6 +722,8 @@
     }
 
     function setupBoardEditForm() {
+      boardEditRoomHistoryButton?.addEventListener("click", openBoardEditRoomHistory);
+      boardEditRoom?.addEventListener("focus", closeBoardEditRoomHistory);
       const controls = [boardEditSubject, boardEditAddress, boardEditRoom, boardEditSample, boardEditDate, boardEditStatus, boardEditModeSelect].filter(Boolean);
       controls.forEach(control => {
         const syncDraftFromControl = () => {
@@ -879,6 +935,7 @@
       document.body.classList.add("board-editing");
       boardEditDraft = getCurrentBoardData();
       populateBoardEditForm(boardEditDraft);
+      closeBoardEditRoomHistory();
       initBoardEditHistory();
       boardEditOverlay.classList.add("show");
       selectBoardEditField("subject");
@@ -906,6 +963,7 @@
       boardMode = data.boardMode === "sampling" ? "sampling" : "survey";
       selectedStatus = data.status || "visual";
 
+      closeBoardEditRoomHistory();
       if (!options.overlayAlreadyClosed) boardEditOverlay.classList.remove("show");
       boardEditOverlay.classList.remove("photo-board-correction");
       if (boardEditPhotoBackdrop) boardEditPhotoBackdrop.removeAttribute("src");

@@ -2029,21 +2029,34 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px;
       margin-bottom: 10px;
     }
 
-    .board-edit-form-title { font-size: 18px; font-weight: 900; }
+    .board-edit-form-title {
+      font-size: 15px;
+      font-weight: 900;
+      white-space: nowrap;
+      flex: 0 0 auto;
+    }
     .board-edit-field-done {
       border: 0;
       border-radius: 9px;
-      padding: 8px 10px;
+      padding: 8px 8px;
       min-height: 38px;
       background: #2f80ed;
       color: #fff;
-      font: 800 14px/1.2 "Yu Gothic", sans-serif;
+      font: 800 13px/1.2 "Yu Gothic", sans-serif;
+      white-space: nowrap;
+      flex: 0 0 auto;
       cursor: pointer;
       touch-action: manipulation;
+    }
+    #boardEditOverlay.board-edit-single-field .board-edit-mode-badge {
+      min-width: 0;
+      padding: 4px 6px;
+      font-size: 11px;
+      flex: 0 1 auto;
     }
     .board-edit-field-done[hidden] { display: none; }
     #boardEditOverlay.board-edit-single-field .board-edit-form-panel {

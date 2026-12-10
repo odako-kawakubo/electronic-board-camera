@@ -89,6 +89,7 @@
       justify-content: flex-start;
       gap: 8px;
       overflow-y: auto;
+      overscroll-behavior-y: contain;
       scrollbar-width: none;
     }
 
@@ -274,7 +275,7 @@
     .panel-main-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 12px;
       width: 100%;
       align-items: center;
     }
@@ -387,7 +388,7 @@
     .board-control-panel.panel-open #boardPanel .panel-vertical {
       width: 58px;
       grid-template-rows: 36px 40px 36px;
-      gap: 3px;
+      gap: 6px;
     }
 
     .board-control-panel.panel-open #roomPanel .panel-mini-button,

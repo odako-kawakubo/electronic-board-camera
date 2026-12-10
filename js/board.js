@@ -16,6 +16,8 @@
     const boardEditSubject = document.getElementById("boardEditSubject");
     const boardEditAddress = document.getElementById("boardEditAddress");
     const boardEditRoom = document.getElementById("boardEditRoom");
+    const boardEditFormPanel = document.querySelector("#boardEditOverlay .board-edit-form-panel");
+    const boardEditFieldDoneButton = document.getElementById("boardEditFieldDoneButton");
     const boardEditRoomHistoryButton = document.getElementById("boardEditRoomHistoryButton");
     const boardEditRoomHistory = document.getElementById("boardEditRoomHistory");
     const boardEditSample = document.getElementById("boardEditSample");
@@ -600,6 +602,30 @@
       }
     }
 
+    // 編集する項目だけを左側に残し、狭いスクロール一覧内でのカーソル操作を避ける。
+    // 看板の下書きとCanvasは既存のinput処理で随時同期する。
+    function showSingleBoardEditField(field) {
+      if (!isBoardEditMode || !field || !boardEditFormPanel) return;
+      boardEditOverlay.classList.add("board-edit-single-field");
+      boardEditFormPanel.dataset.editingField = field;
+      boardEditFieldDoneButton.hidden = false;
+      boardEditFormPanel.querySelectorAll(".board-form-two").forEach(group => {
+        group.classList.toggle("board-edit-hidden-group", !group.querySelector(".board-form-field.active"));
+      });
+      // 項目を選んだ瞬間にだけ位置を初期化。カーソル操作中には触れない。
+      boardEditFormPanel.scrollTop = 0;
+    }
+
+    function finishSingleBoardEditField() {
+      if (!boardEditOverlay.classList.contains("board-edit-single-field")) return;
+      const active = document.activeElement;
+      if (boardEditFormPanel.contains(active) && typeof active.blur === "function") active.blur();
+      boardEditOverlay.classList.remove("board-edit-single-field");
+      boardEditFormPanel.removeAttribute("data-editing-field");
+      boardEditFormPanel.querySelectorAll(".board-edit-hidden-group").forEach(group => group.classList.remove("board-edit-hidden-group"));
+      boardEditFieldDoneButton.hidden = true;
+    }
+
     function selectBoardEditField(field) {
       const labels = { subject: "件名", address: "住所", room: boardEditModeSelect.value === "sampling" ? "採取箇所" : "部屋No.", sample: "試料No.", date: "日付" };
       boardEditSelectedField = field;
@@ -722,6 +748,7 @@
     }
 
     function setupBoardEditForm() {
+      boardEditFieldDoneButton?.addEventListener("click", finishSingleBoardEditField);
       boardEditRoomHistoryButton?.addEventListener("click", openBoardEditRoomHistory);
       boardEditRoom?.addEventListener("focus", closeBoardEditRoomHistory);
       const controls = [boardEditSubject, boardEditAddress, boardEditRoom, boardEditSample, boardEditDate, boardEditStatus, boardEditModeSelect].filter(Boolean);
@@ -756,7 +783,10 @@
         control.addEventListener("blur", syncDraftFromControl);
         control.addEventListener("focus", () => {
           const holder = control.closest("[data-board-field]");
-          if (holder) selectBoardEditField(holder.dataset.boardField);
+          if (holder) {
+            selectBoardEditField(holder.dataset.boardField);
+            showSingleBoardEditField(holder.dataset.boardField);
+          }
         });
       });
       window.addEventListener("resize", scheduleBoardEditCanvasRender);
@@ -934,6 +964,7 @@
       isBoardEditMode = true;
       document.body.classList.add("board-editing");
       boardEditDraft = getCurrentBoardData();
+      finishSingleBoardEditField();
       populateBoardEditForm(boardEditDraft);
       closeBoardEditRoomHistory();
       initBoardEditHistory();
@@ -942,7 +973,8 @@
       scheduleBoardEditCanvasRender();
       setTimeout(() => {
         scheduleBoardEditCanvasRender();
-        if (options.focusFirstField !== false) boardEditSubject.focus();
+        // 項目を選んでから入力開始。起動時の自動キーボード表示を避ける。
+        if (options.focusFirstField === true) boardEditSubject.focus();
       }, 80);
     }
 
@@ -964,6 +996,7 @@
       selectedStatus = data.status || "visual";
 
       closeBoardEditRoomHistory();
+      finishSingleBoardEditField();
       if (!options.overlayAlreadyClosed) boardEditOverlay.classList.remove("show");
       boardEditOverlay.classList.remove("photo-board-correction");
       if (boardEditPhotoBackdrop) boardEditPhotoBackdrop.removeAttribute("src");

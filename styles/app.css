@@ -2033,6 +2033,41 @@
     }
 
     .board-edit-form-title { font-size: 18px; font-weight: 900; }
+    .board-edit-field-done {
+      border: 0;
+      border-radius: 9px;
+      padding: 8px 10px;
+      min-height: 38px;
+      background: #2f80ed;
+      color: #fff;
+      font: 800 14px/1.2 "Yu Gothic", sans-serif;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .board-edit-field-done[hidden] { display: none; }
+    #boardEditOverlay.board-edit-single-field .board-edit-form-panel {
+      overscroll-behavior: contain;
+      overflow-x: hidden;
+    }
+    #boardEditOverlay.board-edit-single-field .board-form-field:not(.active),
+    #boardEditOverlay.board-edit-single-field .board-edit-hidden-group { display: none; }
+    #boardEditOverlay.board-edit-single-field .board-form-two {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #boardEditOverlay.board-edit-single-field #boardEditHost {
+      justify-content: flex-start;
+      padding-top: 8px;
+    }
+    #boardEditOverlay.board-edit-single-field #boardEditPhotoStage {
+      height: auto;
+      max-height: min(36dvh, 220px);
+      flex: 0 0 auto;
+    }
+    #boardEditOverlay.board-edit-single-field #boardEditCanvasWrap {
+      width: min(100%, 48dvw);
+      max-height: min(36dvh, 220px);
+    }
     .board-edit-history-inline { display: flex; gap: 6px; }
     .board-edit-history-inline button,
     .board-edit-reset-inline {
@@ -2198,7 +2233,7 @@
         padding-right: 6px;
       }
       .board-edit-form-panel { padding: 10px; border-radius: 12px; }
-      .board-form-field textarea, .board-form-field input, .board-form-field select { font-size: 14px; padding: 7px 8px; }
+      .board-form-field textarea, .board-form-field input, .board-form-field select { font-size: 16px; padding: 7px 8px; }
       .board-edit-done { width: 58px; min-height: 120px; font-size: 17px; }
       .edit-mode-toggle { width: 58px; }
     }

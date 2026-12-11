@@ -6,7 +6,7 @@ const elements = new Map();
 for (const id of ["storageUsageText","storagePersistenceText","storageCapacityNotice"]) {
   elements.set(id,{textContent:"",innerHTML:"",style:{display:"none"}});
 }
-let usage=250,quota=1000;
+let usage=250,quota=100000;
 const photos=[
   {id:"p",caseId:"C",imageFormat:"blob-v1",completedBytes:500,originalBytes:700},
   {id:"old",caseId:"OLD",legacyStorage:true}
@@ -40,7 +40,7 @@ assert.match(display(),/完成画像：1件 \/ 10 B/);
 assert.match(display(),/元画像：1件 \/ 20 B/);
 assert.match(display(),/孤立・所属不一致1件（5 B）/);
 assert.equal(elements.get("storageCapacityNotice").style.display,"none");
-usage=900;
+usage=90000;
 await context.refreshStorageStatusUI(true,true);
 assert.notEqual(elements.get("storageCapacityNotice").style.display,"none");
 assert.match(display(),/過去案件を整理してください/);

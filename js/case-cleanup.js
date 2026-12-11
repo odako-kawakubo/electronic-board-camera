@@ -24,10 +24,6 @@
     const time = Date.parse(String(value || ""));
     return Number.isFinite(time) ? time : 0;
   };
-  const estimatedBytes = (photo) => {
-    // 永続画像はBlobで保持し、サイズはphotosの画像バイト数から集計する。
-    return Number(photo.completedBytes || 0) + Number(photo.originalBytes || 0) + Number(photo.legacyBytes || 0);
-  };
   function readSessions() {
     const data = JSON.parse(localStorage.getItem(SESSION_MAP_KEY) || "{}");
     if (!data || Array.isArray(data) || typeof data !== "object") {

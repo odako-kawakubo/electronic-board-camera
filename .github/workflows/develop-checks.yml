@@ -81,6 +81,9 @@ jobs:
       - name: Case cleanup behavior checks
         run: node tests/case-cleanup.mjs
 
+      - name: Blob storage inventory and low-capacity guidance checks
+        run: node tests/storage-diagnostics.mjs
+
       - name: IndexedDB Blob atomic save and rollback checks
         run: node tests/photo-blob-store.mjs
 

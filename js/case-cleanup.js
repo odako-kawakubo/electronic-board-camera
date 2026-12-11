@@ -74,12 +74,16 @@
       const photoTimes = item.photos.map(p => when(p.createdAt));
       const lastChangedAt = Math.max(when(item.session?.createdAt), ...photoTimes, 0);
       // メタデータに保存した推定値ではなく、IndexedDBの画像実体で算出。
-      const relatedBlobs = blobRows.filter(row => String(row.caseId) === item.id);
+      const relatedBlobs = blobRows.filter(row =>
+        String(row.caseId) === item.id ||
+        String(knownPhotos.get(row.id)?.caseId || "") === item.id
+      );
       const bytes = relatedBlobs.reduce((sum, row) => sum + (row.validBlob ? Number(row.bytes || 0) : 0), 0);
       const badBlobs = relatedBlobs.filter(row =>
         !row.validBlob || !["completed", "original"].includes(row.variant) ||
         !knownPhotos.has(row.id) ||
-        String(knownPhotos.get(row.id)?.caseId || "") !== item.id
+        String(knownPhotos.get(row.id)?.caseId || "") !== item.id ||
+        String(row.caseId || "") !== item.id
       );
       const missingBlobs = item.photos.filter(photo => !photo.legacyStorage &&
         (!blobByKey.has(String(photo.id) + ":completed") ||

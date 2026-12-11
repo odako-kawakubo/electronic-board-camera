@@ -65,18 +65,25 @@
 
         const photos = await PhotoStore.getAllPhotos();
         let photoBytes = 0;
-
+        let storedPhotoCount = 0;
+        let legacyPhotoCount = 0;
         for (const photo of photos) {
-          const completedChars = String(photo && photo.dataUrl || "").length;
-          const originalChars = String(photo && photo.baseDataUrl || "").length;
-          // data URLのBase64部分は概ね文字数×3/4。metadataは小さいため概算から除外する。
-          photoBytes += Math.round((completedChars + originalChars) * 0.75);
+          if (photo.legacyStorage) {
+            legacyPhotoCount += 1;
+            photoBytes += Number(photo.legacyBytes || 0);
+            continue;
+          }
+          storedPhotoCount += 1;
+          photoBytes += Number(photo.completedBytes || 0) + Number(photo.originalBytes || 0);
         }
-
         return {
           photoCount: photos.length,
           photoBytes,
-          averagePhotoBytes: photos.length ? photoBytes / photos.length : null
+          legacyPhotoCount,
+          // 新規撮影1件の見積りにはBlob保存写真だけを使う。
+          averagePhotoBytes: storedPhotoCount ? photos
+            .filter(photo => !photo.legacyStorage)
+            .reduce((sum, photo) => sum + Number(photo.completedBytes || 0) + Number(photo.originalBytes || 0), 0) / storedPhotoCount : null
         };
       } catch (error) {
         console.log("写真データ容量の集計に失敗しました", error);
@@ -144,6 +151,7 @@
         lines.push("写真データ：確認不可");
       } else {
         lines.push(`写真：${status.photoCount}枚 / 約${formatStorageBytes(status.photoBytes)}`);
+        if (status.legacyPhotoCount) lines.push(`うち旧形式：${status.legacyPhotoCount}枚（概算）`);
       }
 
       if (status.usage === null) {

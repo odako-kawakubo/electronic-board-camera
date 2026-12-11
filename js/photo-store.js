@@ -104,7 +104,15 @@
     if (!photo) return null;
     const legacyStorage = photo.imageFormat !== "blob-v1";
     const result = { ...photo, ...(sync || extractSyncState(photo)), selected: false, legacyStorage };
-    delete result.dataUrl; delete result.baseDataUrl; // 旧写真をRAMへ展開しない
+    if (legacyStorage) {
+      const bytes = value => {
+        const text = String(value || "");
+        const comma = text.indexOf(",");
+        return comma < 0 ? 0 : Math.ceil((text.length - comma - 1) * 0.75);
+      };
+      result.legacyBytes = bytes(photo.dataUrl) + bytes(photo.baseDataUrl);
+    }
+    delete result.dataUrl; delete result.baseDataUrl; // 旧写真は読み取り専用。画像本体をRAMへ保持しない。
     return result;
   }
   async function getAllFromStore(name) {

@@ -41,20 +41,6 @@
     }));
   }
 
-  function dataUrlToBlob(dataUrl) {
-    const value = String(dataUrl || "");
-    const commaIndex = value.indexOf(",");
-    if (!value.startsWith("data:") || commaIndex < 0) throw new Error("写真データ形式を確認できません。");
-    const header = value.slice(0, commaIndex);
-    const payload = value.slice(commaIndex + 1);
-    const mimeMatch = header.match(/^data:([^;,]+)/);
-    const mimeType = mimeMatch ? mimeMatch[1] : "image/jpeg";
-    const binary = header.includes(";base64") ? atob(payload) : decodeURIComponent(payload);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    return new Blob([bytes], { type: mimeType });
-  }
-
   function persistedStatus(photo, variant) {
     const raw = variant === "original"
       ? String(photo.originalUploadStatus || (photo.originalRequired ? "pending" : "not-applicable"))
@@ -77,9 +63,10 @@
     };
   }
 
-  async function saveUploadPatch(photo, patch) {
+  async function saveUploadPatch(photo, patch, plan = null) {
     const merged = aggregatePatch(photo, patch);
-    const result = await PhotoState.patchSyncById(photo.id, merged, { notify: false });
+    const expected = plan ? { variant: plan.variant, revision: plan.revision } : null;
+    const result = await PhotoState.patchSyncById(photo.id, merged, { notify: false, expected });
     if (!result?.ok) {
       const error = new Error(result?.errorMessage || "OneDrive送信結果を端末へ保存できませんでした。");
       error.code = "UPLOAD_METADATA_SAVE_FAILED";
@@ -131,27 +118,23 @@
     };
   }
 
-  function buildVariantPlan(photo, folders) {
+  async function buildVariantPlan(photo, folders) {
+    if (photo.legacyStorage) return [];
     const plans = [];
-    const originalRequired = photo.originalRequired !== false;
-
-    if (originalRequired && persistedStatus(photo, "original") !== "uploaded" && photo.baseDataUrl) {
+    for (const variant of ["original", "completed"]) {
+      if (variant === "original" && photo.originalRequired === false) continue;
+      const revision = Number(photo[variant + "Revision"] || 0);
+      const verified = Number(photo[variant + "VerifiedRevision"] || 0);
+      if (persistedStatus(photo, variant) === "uploaded" && revision === verified) continue;
+      const entry = await PhotoStore.getPhotoBlobEntry(photo.id, variant);
+      if (!(entry?.blob instanceof Blob) || Number(entry.revision) !== revision) {
+        throw new Error(`${photo.id} の${variant}画像と保存版が一致しません。安全のため送信を停止しました。`);
+      }
       plans.push({
-        variant: "original",
-        dataUrl: photo.baseDataUrl,
-        folder: folders.original,
-        desiredFileName: photo.originalFileName || photo.fileName,
-        ...variantFields("original")
-      });
-    }
-
-    if (persistedStatus(photo, "completed") !== "uploaded" && photo.dataUrl) {
-      plans.push({
-        variant: "completed",
-        dataUrl: photo.dataUrl,
-        folder: folders.completed,
-        desiredFileName: photo.fileName,
-        ...variantFields("completed")
+        variant, blob: entry.blob, revision,
+        folder: folders[variant],
+        desiredFileName: variant === "original" ? photo.originalFileName || photo.fileName : photo.fileName,
+        ...variantFields(variant)
       });
     }
     return plans;
@@ -162,6 +145,7 @@
     const patch = {
       oneDriveDriveId: verified.driveId || photo.oneDriveDriveId || "",
       [plan.statusField]: "uploaded",
+      [plan.variant + "VerifiedRevision"]: plan.revision,
       [plan.uploadedAtField]: now,
       [plan.itemIdField]: verified.itemId,
       [plan.pathField]: verified.webUrl || "",
@@ -170,14 +154,12 @@
       [plan.pendingItemIdField]: "",
       [plan.fileNameField]: verified.name || photo[plan.fileNameField] || plan.desiredFileName
     };
+    await saveUploadPatch(photo, patch, plan);
     if (plan.variant === "completed" && verified.name && verified.name !== photo.fileName) {
       const renamed = await PhotoState.patchById(photo.id, { fileName: verified.name }, { notify: false });
-      if (!renamed?.ok) {
-        throw new Error(renamed?.errorMessage || "OneDrive上の確定ファイル名を端末へ保存できませんでした。");
-      }
-      photo.fileName = verified.name;
+      if (!renamed?.ok) console.warn("送信済みだが写真表示名の更新に失敗しました", renamed);
+      else photo.fileName = verified.name;
     }
-    await saveUploadPatch(photo, patch);
   }
 
   async function recoverPendingUploadedItem(photo, plan) {
@@ -199,7 +181,7 @@
     await saveUploadPatch(photo, {
       [plan.pendingItemIdField]: "",
       [plan.pendingFileNameField]: ""
-    });
+    }, plan);
     return false;
   }
 
@@ -210,8 +192,12 @@
         return { ok:true, uploaded:true };
       }
 
-      const blob = dataUrlToBlob(plan.dataUrl);
-      let candidate = String(photo[plan.pendingFileNameField] || "");
+      const blob = plan.blob;
+      if (photo[plan.pendingFileNameField] && !photo[plan.pendingItemIdField]) {
+        // 送信後のitemId保存に失敗した可能性がある。名前衝突の再送は不可。
+        throw new Error("OneDrive送信結果が不明です。重複防止のため自動再送を停止しました。");
+      }
+      let candidate = "";
       let attempt = 0;
 
       while (attempt < 8) {
@@ -221,7 +207,7 @@
         await saveUploadPatch(photo, {
           [plan.pendingFileNameField]: candidate,
           [plan.errorField]: ""
-        });
+        }, plan);
 
         setLiveState(photo.id, plan.variant, "uploading");
 
@@ -237,7 +223,7 @@
         } catch (error) {
           if (error?.status === 409 || error?.code === "GRAPH_CONFLICT") {
             candidate = "";
-            await saveUploadPatch(photo, { [plan.pendingFileNameField]: "" });
+            await saveUploadPatch(photo, { [plan.pendingFileNameField]: "" }, plan);
             continue;
           }
           throw error;
@@ -254,7 +240,7 @@
         await saveUploadPatch(photo, {
           oneDriveDriveId: uploadedRef.driveId,
           [plan.pendingItemIdField]: uploadedRef.itemId
-        });
+        }, plan);
 
         setLiveState(photo.id, plan.variant, "verifying");
         const verified = await OneDriveClient.getDriveItem(uploadedRef);
@@ -274,7 +260,7 @@
         await saveUploadPatch(photo, {
           [plan.statusField]: "pending",
           [plan.errorField]: error?.message || String(error)
-        });
+        }, plan);
       } catch (metadataError) {
         console.warn("写真送信エラー情報の保存にも失敗しました", metadataError);
       }
@@ -290,11 +276,12 @@
   async function releaseLocalOriginalIfSafe(photo) {
     const originalDone = photo.originalRequired === false || persistedStatus(photo, "original") === "uploaded";
     const completedDone = persistedStatus(photo, "completed") === "uploaded";
-    if (!originalDone || !completedDone || !photo.baseDataUrl) return;
-
-    const result = await PhotoState.patchById(photo.id, { baseDataUrl: "" }, { notify: false });
-    if (result?.ok) photo.baseDataUrl = "";
-    else console.warn("OneDrive確認済み元画像の端末解放に失敗しました", result);
+    if (!originalDone || !completedDone || photo.originalRequired === false) return;
+    try {
+      await PhotoStore.releaseOriginalIfUploaded(photo.id);
+    } catch (error) {
+      console.warn("OneDrive確認済み元画像の端末解放に失敗しました", error);
+    }
   }
 
   async function runCaseSync(caseId = "") {
@@ -325,13 +312,18 @@
       }
     };
 
+    const legacyPending = photos.some(photo => photo.legacyStorage && (
+      (photo.originalRequired !== false && photo.originalUploadStatus !== "uploaded") ||
+      photo.completedUploadStatus !== "uploaded"));
+    if (legacyPending) return { ok: false, reason: "legacy-pending", uploaded: 0 };
     let uploaded = 0;
     for (const photo of photos) {
-      for (const plan of buildVariantPlan(photo, folders)) {
+      const plans = await buildVariantPlan(photo, folders);
+      for (const plan of plans) {
         const result = await uploadVariant(photo, plan);
         if (result?.uploaded) uploaded += 1;
       }
-      await releaseLocalOriginalIfSafe(photo);
+      if (!photo.legacyStorage) await releaseLocalOriginalIfSafe(photo);
     }
 
     return { ok:true, uploaded, caseId: session.id };

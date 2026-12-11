@@ -615,7 +615,8 @@
         });
 
         const img = document.createElement("img");
-        img.src = photo.dataUrl;
+        if (photo.dataUrl) img.src = photo.dataUrl;
+        else img.removeAttribute("src");
         img.alt = photo.fileName;
 
         const check = document.createElement("span");
@@ -657,7 +658,8 @@
         };
 
         const img = document.createElement("img");
-        img.src = photo.dataUrl;
+        if (photo.dataUrl) img.src = photo.dataUrl;
+        else img.removeAttribute("src");
         img.alt = photo.fileName;
 
         const check = document.createElement("span");

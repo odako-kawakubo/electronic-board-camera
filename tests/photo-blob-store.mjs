@@ -25,16 +25,8 @@ function memoryIndexedDB() {
               const entries=[...rows.values()];
               let pos=0;
               const req={result:null,error:null,onsuccess:null,onerror:null};
-              const advance=()=>queueMicrotask(()=>{
-                req.result=pos<entries.length?{value:entries[pos++],continue:advance}:null;
-                req.onsuccess?.({target:req});
-                if(req.result===null) finalize();
-              });
               pending++;
-              const finish=()=>{
-                pending--;
-                finalize();
-              };
+              const finish=()=>{pending--;finalize();};
               const drive=()=>queueMicrotask(()=>{
                 if(aborted){finish();return;}
                 const value=pos<entries.length?entries[pos++]:null;

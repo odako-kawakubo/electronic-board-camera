@@ -470,6 +470,11 @@
         状態：<strong id="storagePersistenceText">確認中...</strong><br>
         <span id="storageUsageText">使用量：確認中...</span>
       </div>
+      <div id="storageCapacityNotice" class="settings-version-box" role="status" aria-live="polite" style="display:none">
+        <strong>端末の保存容量に注意</strong><br>
+        保存領域の推定空き容量が少なくなっています。OneDrive送信済みの過去案件を整理できます。<br>
+        <button class="settings-update-button" type="button" onclick="openCaseCleanup()">整理できる案件を確認</button>
+      </div>
       <button class="settings-update-button" type="button" onclick="refreshStorageStatusUI()">保存状態を再確認</button>
       <button class="settings-update-button" type="button" onclick="saveCurrentCasePhotosEmergency()">現在の案件の写真をすべて端末へ保存</button>
       <button class="settings-update-button" type="button" onclick="openCaseCleanup()">過去案件を端末から整理</button>

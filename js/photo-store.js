@@ -1,320 +1,317 @@
 /*
- * ============================================================
- * photo-store.js - IndexedDB 永続保存層
- * ============================================================
- * 責務:
- * - 写真画像/撮影情報を photos に保存する
- * - OneDrive同期状態を photoSync に分離して軽量保存する
- * - 既存v2レコードは読込時に同期情報を互換復元する
- * - 既存写真取込セッションを importSessions に保存する
- *
- * 保守上の注意:
- * - selected はUI一時状態のため永続化しない。
- * - 同期状態だけの変更で photos の画像本体を書き直さない。
- * - DB構造変更時は既存写真を失わないことを最優先する。
- * ============================================================
+ * photo-store.js - 写真情報、画像Blob、送信状態のIndexedDB正本。
+ * 新規写真は画像本体をphotoBlobsへ、写真情報をphotosへ、
+ * OneDrive状態をphotoSyncへ同一transactionで確定する。
+ * 旧Base64行は削除/書換えせずlegacyStorageとして識別する。
  */
-
 (function () {
   "use strict";
-
   const DB_NAME = "electronic-board-camera-prototype";
-  const DB_VERSION = 3;
+  const DB_VERSION = 4;
   const PHOTO_STORE_NAME = "photos";
+  const BLOB_STORE_NAME = "photoBlobs";
   const PHOTO_SYNC_STORE_NAME = "photoSync";
   const IMPORT_SESSION_STORE_NAME = "importSessions";
   const ACTIVE_IMPORT_SESSION_ID = "active";
-
   const SYNC_FIELDS = Object.freeze([
-    "oneDriveDriveId",
-    "originalRequired",
-    "originalFileName",
-    "originalUploadStatus",
-    "originalUploadedAt",
-    "originalItemId",
-    "originalPath",
-    "originalPendingFileName",
-    "originalPendingItemId",
-    "completedFileName",
-    "completedUploadStatus",
-    "completedUploadedAt",
-    "completedItemId",
-    "completedPath",
-    "completedPendingFileName",
-    "completedPendingItemId",
-    "originalUploadError",
-    "completedUploadError",
-    "uploadStatus",
-    "uploadedAt",
-    "oneDriveItemId"
+    "oneDriveDriveId", "originalRequired", "originalFileName", "originalUploadStatus",
+    "originalUploadedAt", "originalItemId", "originalPath", "originalPendingFileName",
+    "originalPendingItemId", "completedFileName", "completedUploadStatus",
+    "completedUploadedAt", "completedItemId", "completedPath", "completedPendingFileName",
+    "completedPendingItemId", "originalUploadError", "completedUploadError",
+    "uploadStatus", "uploadedAt", "oneDriveItemId", "originalRevision",
+    "completedRevision", "originalVerifiedRevision", "completedVerifiedRevision"
   ]);
-
   let dbInstance = null;
-
   function openDB() {
     return new Promise((resolve, reject) => {
-      if (!("indexedDB" in window)) {
-        reject(new Error("IndexedDBを利用できません"));
-        return;
-      }
-      if (dbInstance) {
-        resolve(dbInstance);
-        return;
-      }
-
+      if (!("indexedDB" in window)) return reject(new Error("IndexedDBを利用できません"));
+      if (dbInstance) return resolve(dbInstance);
       const request = indexedDB.open(DB_NAME, DB_VERSION);
       request.onupgradeneeded = (event) => {
         const db = event.target.result;
-        let photoStore;
-        if (!db.objectStoreNames.contains(PHOTO_STORE_NAME)) {
-          photoStore = db.createObjectStore(PHOTO_STORE_NAME, { keyPath: "id" });
-        } else {
-          photoStore = event.target.transaction.objectStore(PHOTO_STORE_NAME);
-        }
-        if (!photoStore.indexNames.contains("caseId")) {
-          photoStore.createIndex("caseId", "caseId", { unique: false });
-        }
-        if (!db.objectStoreNames.contains(PHOTO_SYNC_STORE_NAME)) {
-          db.createObjectStore(PHOTO_SYNC_STORE_NAME, { keyPath: "id" });
-        }
-        if (!db.objectStoreNames.contains(IMPORT_SESSION_STORE_NAME)) {
-          db.createObjectStore(IMPORT_SESSION_STORE_NAME, { keyPath: "id" });
-        }
+        const store = db.objectStoreNames.contains(PHOTO_STORE_NAME)
+          ? event.target.transaction.objectStore(PHOTO_STORE_NAME)
+          : db.createObjectStore(PHOTO_STORE_NAME, { keyPath: "id" });
+        if (!store.indexNames.contains("caseId")) store.createIndex("caseId", "caseId", { unique: false });
+        if (!db.objectStoreNames.contains(PHOTO_SYNC_STORE_NAME)) db.createObjectStore(PHOTO_SYNC_STORE_NAME, { keyPath: "id" });
+        if (!db.objectStoreNames.contains(BLOB_STORE_NAME)) db.createObjectStore(BLOB_STORE_NAME, { keyPath: "key" });
+        if (!db.objectStoreNames.contains(IMPORT_SESSION_STORE_NAME)) db.createObjectStore(IMPORT_SESSION_STORE_NAME, { keyPath: "id" });
+        // アップグレード時に旧写真を消したり変換したりしない。
       };
       request.onsuccess = () => {
         dbInstance = request.result;
-        dbInstance.onversionchange = () => {
-          dbInstance.close();
-          dbInstance = null;
-        };
+        dbInstance.onversionchange = () => { dbInstance.close(); dbInstance = null; };
         resolve(dbInstance);
       };
       request.onerror = () => reject(request.error || new Error("IndexedDBを開けませんでした"));
     });
   }
-
+  function blobKey(id, variant) { return String(id) + ":" + variant; }
+  function dataUrlToBlob(value) {
+    if (typeof value !== "string" || !value.startsWith("data:")) return null;
+    const comma = value.indexOf(",");
+    if (comma < 0) throw new Error("画像DataURLが不正です");
+    const head = value.slice(0, comma);
+    if (!head.includes(";base64")) throw new Error("Base64画像形式を判定できません");
+    const binary = atob(value.slice(comma + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const mime = head.match(/^data:([^;,]+)/)?.[1] || "image/jpeg";
+    return new Blob([bytes], { type: mime });
+  }
   function defaultSyncState(photo = {}) {
-    const hasOriginal = photo.originalRequired !== undefined
-      ? Boolean(photo.originalRequired)
-      : Boolean(photo.baseDataUrl || photo.originalItemId || photo.originalUploadStatus === "uploaded");
-
+    const originalRequired = photo.originalRequired !== undefined
+      ? Boolean(photo.originalRequired) : Boolean(photo.originalItemId || photo.baseDataUrl);
     return {
-      id: String(photo.id || ""),
-      oneDriveDriveId: String(photo.oneDriveDriveId || ""),
-      originalRequired: hasOriginal,
-      originalFileName: String(photo.originalFileName || photo.fileName || ""),
-      originalUploadStatus: String(photo.originalUploadStatus || (hasOriginal ? "pending" : "not-applicable")),
-      originalUploadedAt: String(photo.originalUploadedAt || ""),
-      originalItemId: String(photo.originalItemId || ""),
-      originalPath: String(photo.originalPath || ""),
-      originalPendingFileName: String(photo.originalPendingFileName || ""),
+      id: String(photo.id || ""), oneDriveDriveId: String(photo.oneDriveDriveId || ""),
+      originalRequired, originalFileName: String(photo.originalFileName || photo.fileName || ""),
+      originalUploadStatus: String(photo.originalUploadStatus || (originalRequired ? "pending" : "not-applicable")),
+      originalUploadedAt: String(photo.originalUploadedAt || ""), originalItemId: String(photo.originalItemId || ""),
+      originalPath: String(photo.originalPath || ""), originalPendingFileName: String(photo.originalPendingFileName || ""),
       originalPendingItemId: String(photo.originalPendingItemId || ""),
       completedFileName: String(photo.completedFileName || photo.fileName || ""),
       completedUploadStatus: String(photo.completedUploadStatus || "pending"),
-      completedUploadedAt: String(photo.completedUploadedAt || ""),
-      completedItemId: String(photo.completedItemId || ""),
+      completedUploadedAt: String(photo.completedUploadedAt || ""), completedItemId: String(photo.completedItemId || ""),
       completedPath: String(photo.completedPath || ""),
       completedPendingFileName: String(photo.completedPendingFileName || ""),
       completedPendingItemId: String(photo.completedPendingItemId || ""),
       originalUploadError: String(photo.originalUploadError || ""),
       completedUploadError: String(photo.completedUploadError || ""),
-      uploadStatus: String(photo.uploadStatus || "pending"),
-      uploadedAt: String(photo.uploadedAt || ""),
-      oneDriveItemId: String(photo.oneDriveItemId || "")
+      uploadStatus: String(photo.uploadStatus || "pending"), uploadedAt: String(photo.uploadedAt || ""),
+      oneDriveItemId: String(photo.oneDriveItemId || ""),
+      originalRevision: Number(photo.originalRevision || 0),
+      completedRevision: Number(photo.completedRevision || 0),
+      originalVerifiedRevision: Number(photo.originalVerifiedRevision || 0),
+      completedVerifiedRevision: Number(photo.completedVerifiedRevision || 0)
     };
   }
-
   function extractSyncState(photo = {}) {
-    const base = defaultSyncState(photo);
-    for (const key of SYNC_FIELDS) {
-      if (Object.prototype.hasOwnProperty.call(photo, key)) base[key] = photo[key];
-    }
-    base.id = String(photo.id || base.id || "");
-    return base;
+    const state = defaultSyncState(photo);
+    for (const field of SYNC_FIELDS) if (Object.prototype.hasOwnProperty.call(photo, field)) state[field] = photo[field];
+    state.id = String(photo.id || state.id);
+    return state;
   }
-
-  function stripTransientAndSyncFields(photo = {}) {
-    const stored = { ...photo };
-    delete stored.selected;
-    for (const key of SYNC_FIELDS) delete stored[key];
-    return stored;
+  function metadataOnly(photo = {}) {
+    const record = { ...photo, imageFormat: "blob-v1" };
+    delete record.dataUrl; delete record.baseDataUrl;
+    delete record.completedBlob; delete record.originalBlob;
+    delete record.selected; delete record.legacyStorage;
+    for (const field of SYNC_FIELDS) delete record[field];
+    return record;
   }
-
-  function mergePhotoRecord(photo, syncState = null) {
+  function merge(photo, sync) {
     if (!photo) return null;
-    const sync = syncState || extractSyncState(photo);
-    return {
-      ...photo,
-      ...sync,
-      selected: false
-    };
+    const legacyStorage = photo.imageFormat !== "blob-v1";
+    const result = { ...photo, ...(sync || extractSyncState(photo)), selected: false, legacyStorage };
+    delete result.dataUrl; delete result.baseDataUrl; // 旧写真をRAMへ展開しない
+    return result;
   }
-
-  async function getAllFromStore(storeName) {
+  async function getAllFromStore(name) {
     const db = await openDB();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(storeName, "readonly");
-      const req = tx.objectStore(storeName).getAll();
-      req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => reject(req.error);
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error("IndexedDB読込を中断しました"));
+      const tx = db.transaction(name, "readonly");
+      const request = tx.objectStore(name).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+      tx.onabort = () => reject(tx.error || new Error("読込中断"));
     });
   }
-
-  async function getRawFromStore(storeName, id) {
+  async function getRawFromStore(name, key) {
     const db = await openDB();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(storeName, "readonly");
-      const req = tx.objectStore(storeName).get(id);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error("IndexedDB読込を中断しました"));
+      const tx = db.transaction(name, "readonly");
+      const request = tx.objectStore(name).get(key);
+      request.onsuccess = () => resolve(request.result || null);
+      request.onerror = () => reject(request.error);
+      tx.onabort = () => reject(tx.error || new Error("読込中断"));
     });
   }
-
   async function getAllPhotos() {
-    const [photos, syncStates] = await Promise.all([
-      getAllFromStore(PHOTO_STORE_NAME),
-      getAllFromStore(PHOTO_SYNC_STORE_NAME)
+    const [photos, sync] = await Promise.all([
+      getAllFromStore(PHOTO_STORE_NAME), getAllFromStore(PHOTO_SYNC_STORE_NAME)
     ]);
-    const syncMap = new Map(syncStates.map((state) => [String(state.id || ""), state]));
-    return photos.map((photo) => mergePhotoRecord(photo, syncMap.get(String(photo.id || "")) || null));
+    const map = new Map(sync.map(row => [String(row.id), row]));
+    return photos.map(row => merge(row, map.get(String(row.id))));
   }
-
   async function getPhotosByCaseId(caseId) {
     const id = String(caseId || "");
     if (!id) return [];
-
     const db = await openDB();
     const photos = await new Promise((resolve, reject) => {
       const tx = db.transaction(PHOTO_STORE_NAME, "readonly");
-      const store = tx.objectStore(PHOTO_STORE_NAME);
-      const req = store.index("caseId").getAll(IDBKeyRange.only(id));
-      req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => reject(req.error);
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error("案件写真読込を中断しました"));
+      const request = tx.objectStore(PHOTO_STORE_NAME).index("caseId").getAll(IDBKeyRange.only(id));
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+      tx.onabort = () => reject(tx.error || new Error("案件写真読込中断"));
     });
-
-    const syncStates = await getAllFromStore(PHOTO_SYNC_STORE_NAME);
-    const syncMap = new Map(syncStates.map((state) => [String(state.id || ""), state]));
-    return photos.map((photo) => mergePhotoRecord(photo, syncMap.get(String(photo.id || "")) || null));
+    const states = await getAllFromStore(PHOTO_SYNC_STORE_NAME);
+    const map = new Map(states.map(row => [String(row.id), row]));
+    return photos.map(row => merge(row, map.get(String(row.id))));
   }
-
-  async function getPhoto(photoId) {
-    const id = String(photoId || "");
-    if (!id) return null;
-    const [photo, syncState] = await Promise.all([
-      getRawFromStore(PHOTO_STORE_NAME, id),
-      getRawFromStore(PHOTO_SYNC_STORE_NAME, id)
+  async function getPhoto(id) {
+    const [photo, sync] = await Promise.all([
+      getRawFromStore(PHOTO_STORE_NAME, String(id)),
+      getRawFromStore(PHOTO_SYNC_STORE_NAME, String(id))
     ]);
-    return mergePhotoRecord(photo, syncState);
+    return merge(photo, sync);
   }
-
+  async function getPhotoBlobEntry(id, variant = "completed") {
+    if (!["original", "completed"].includes(variant)) throw new Error("画像の種別が不正です");
+    return getRawFromStore(BLOB_STORE_NAME, blobKey(id, variant));
+  }
+  async function getPhotoBlob(id, variant = "completed") {
+    return (await getPhotoBlobEntry(id, variant))?.blob || null;
+  }
   function estimatePhotoBytes(photo) {
-    const dataUrlChars = String(photo && photo.dataUrl || "").length;
-    const baseDataUrlChars = String(photo && photo.baseDataUrl || "").length;
-    return Math.round((dataUrlChars + baseDataUrlChars) * 0.75);
+    return Number(photo?.completedBytes || 0) + Number(photo?.originalBytes || 0)
+      + (photo?.completedBlob instanceof Blob ? photo.completedBlob.size : 0);
   }
-
-  function normalizeStorageError(error) {
-    return {
-      name: String(error && error.name || "Error"),
-      message: String(error && error.message || error || "不明なエラー")
-    };
+  function storageError(error) {
+    return { name: String(error?.name || "Error"), message: String(error?.message || error || "不明なエラー") };
   }
-
   async function savePhoto(photo) {
-    const estimatedBytes = estimatePhotoBytes(photo);
+    let estimatedBytes = 0;
     try {
-      if (!photo || !photo.id) throw new Error("写真IDがありません");
-
+      if (!photo?.id) throw new Error("写真IDがありません");
+      const completedBlob = photo.completedBlob instanceof Blob ? photo.completedBlob : dataUrlToBlob(photo.dataUrl);
+      const originalBlob = photo.originalBlob instanceof Blob ? photo.originalBlob : dataUrlToBlob(photo.baseDataUrl);
+      estimatedBytes = (completedBlob?.size || 0) + (originalBlob?.size || 0);
       const db = await openDB();
-      const storedPhoto = stripTransientAndSyncFields(photo);
-      const syncState = extractSyncState(photo);
-
       await new Promise((resolve, reject) => {
-        const tx = db.transaction([PHOTO_STORE_NAME, PHOTO_SYNC_STORE_NAME], "readwrite");
-        const photoReq = tx.objectStore(PHOTO_STORE_NAME).put(storedPhoto);
-        const syncReq = tx.objectStore(PHOTO_SYNC_STORE_NAME).put(syncState);
+        const tx = db.transaction([PHOTO_STORE_NAME, BLOB_STORE_NAME, PHOTO_SYNC_STORE_NAME], "readwrite");
+        const pStore = tx.objectStore(PHOTO_STORE_NAME);
+        const bStore = tx.objectStore(BLOB_STORE_NAME);
+        const sStore = tx.objectStore(PHOTO_SYNC_STORE_NAME);
+        const request = pStore.get(photo.id);
+        request.onsuccess = () => {
+          const previous = request.result;
+          if (previous && previous.imageFormat !== "blob-v1") {
+            tx.abort(); reject(new Error("旧形式の写真は自動変更できません。データは保持しました。")); return;
+          }
+          if (!previous && !(completedBlob instanceof Blob)) {
+            tx.abort(); reject(new Error("完成画像がありません")); return;
+          }
+          const currentReq = sStore.get(photo.id);
+          currentReq.onsuccess = () => {
+            const prior = currentReq.result || {};
+            const state = extractSyncState({ ...prior, ...photo });
+            if (completedBlob) {
+              state.completedRevision = Number(prior.completedRevision || 0) + 1;
+              state.completedVerifiedRevision = 0;
+              bStore.put({ key: blobKey(photo.id, "completed"), blob: completedBlob, revision: state.completedRevision,
+                caseId: String(photo.caseId || ""), size: completedBlob.size });
+            }
+            if (originalBlob) {
+              state.originalRevision = Number(prior.originalRevision || 0) + 1;
+              state.originalVerifiedRevision = 0;
+              bStore.put({ key: blobKey(photo.id, "original"), blob: originalBlob, revision: state.originalRevision,
+                caseId: String(photo.caseId || ""), size: originalBlob.size });
+            }
+            const metadata = metadataOnly({ ...(previous || {}), ...photo });
+            if (completedBlob) metadata.completedBytes = completedBlob.size;
+            if (originalBlob) metadata.originalBytes = originalBlob.size;
+            pStore.put(metadata);
+            sStore.put(state);
+          };
+          currentReq.onerror = () => reject(currentReq.error);
+        };
+        request.onerror = () => reject(request.error);
         tx.oncomplete = () => resolve();
-        photoReq.onerror = () => reject(photoReq.error || new Error("写真putに失敗しました"));
-        syncReq.onerror = () => reject(syncReq.error || new Error("同期情報putに失敗しました"));
-        tx.onerror = () => reject(tx.error || new Error("写真保存transactionでエラーが発生しました"));
-        tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
+        tx.onerror = () => reject(tx.error || new Error("写真保存に失敗しました"));
+        tx.onabort = () => reject(tx.error || new Error("写真保存を中断しました"));
       });
-
-      const stored = await getPhoto(photo.id);
-      if (!stored) throw new Error("保存直後の読み返しで写真が見つかりません");
-      if (stored.id !== photo.id) throw new Error("保存直後の読み返しで写真IDが一致しません");
-      if (!stored.dataUrl) throw new Error("保存直後の読み返しで完成画像が不足しています");
-      if (photo.baseDataUrl && !stored.baseDataUrl) {
-        throw new Error("保存直後の読み返しで元画像が不足しています");
-      }
-
-      return { ok: true, errorName: "", errorMessage: "", estimatedBytes };
+      const saved = await getPhoto(photo.id);
+      const completed = await getPhotoBlobEntry(photo.id, "completed");
+      if (!saved || saved.legacyStorage || !(completed?.blob instanceof Blob))
+        throw new Error("保存直後の読み返しで完成画像がありません");
+      if (originalBlob && !(await getPhotoBlob(photo.id, "original")))
+        throw new Error("保存直後の読み返しで元画像がありません");
+      return { ok: true, estimatedBytes, errorName: "", errorMessage: "" };
     } catch (error) {
-      const detail = normalizeStorageError(error);
-      console.error("写真の端末内保存に失敗しました", {
-        ...detail,
-        estimatedBytes,
-        photoId: photo && photo.id
-      });
+      const detail = storageError(error);
+      console.error("写真の端末内保存に失敗しました", { photoId: photo?.id, ...detail, estimatedBytes });
       return { ok: false, errorName: detail.name, errorMessage: detail.message, estimatedBytes };
     }
   }
-
-  async function patchSyncState(photoId, patch) {
+  async function patchSyncState(photoId, patch, expected = null) {
     const id = String(photoId || "");
-    if (!id || !patch || typeof patch !== "object") {
-      return { ok: false, errorName: "InvalidPhotoSyncPatch", errorMessage: "同期情報が不正です" };
-    }
-
+    if (!id || !patch || typeof patch !== "object") return { ok: false, errorName:"InvalidPatch", errorMessage:"送信情報が不正です" };
     try {
-      let current = await getRawFromStore(PHOTO_SYNC_STORE_NAME, id);
-      if (!current) {
-        const legacyPhoto = await getRawFromStore(PHOTO_STORE_NAME, id);
-        if (!legacyPhoto) {
-          return { ok: false, errorName: "PhotoNotFound", errorMessage: "写真が見つかりません" };
-        }
-        current = extractSyncState(legacyPhoto);
-      }
-
-      const next = extractSyncState({ ...current, ...patch, id });
       const db = await openDB();
+      let committedState = null;
       await new Promise((resolve, reject) => {
-        const tx = db.transaction(PHOTO_SYNC_STORE_NAME, "readwrite");
-        const req = tx.objectStore(PHOTO_SYNC_STORE_NAME).put(next);
+        const tx = db.transaction([PHOTO_STORE_NAME, PHOTO_SYNC_STORE_NAME], "readwrite");
+        const pReq = tx.objectStore(PHOTO_STORE_NAME).get(id);
+        pReq.onsuccess = () => {
+          if (!pReq.result) { tx.abort(); reject(new Error("写真がありません")); return; }
+          const req = tx.objectStore(PHOTO_SYNC_STORE_NAME).get(id);
+          req.onsuccess = () => {
+            const before = req.result || extractSyncState(pReq.result);
+            if (expected && (Number(before[expected.variant + "Revision"] || 0) !== Number(expected.revision))) {
+              tx.abort(); reject(new Error("送信中に画像が更新されました")); return;
+            }
+            committedState = extractSyncState({ ...before, ...patch, id });
+            tx.objectStore(PHOTO_SYNC_STORE_NAME).put(committedState);
+          };
+          req.onerror = () => reject(req.error);
+        };
+        pReq.onerror = () => reject(pReq.error);
         tx.oncomplete = () => resolve();
-        req.onerror = () => reject(req.error || new Error("同期情報putに失敗しました"));
-        tx.onerror = () => reject(tx.error || new Error("同期情報transactionでエラーが発生しました"));
-        tx.onabort = () => reject(tx.error || new Error("同期情報transactionを中断しました"));
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error("送信情報保存中断"));
       });
-
-      return { ok: true, syncState: next, errorName: "", errorMessage: "" };
+      return { ok: true, syncState: committedState };
     } catch (error) {
-      const detail = normalizeStorageError(error);
-      console.error("写真同期情報の保存に失敗しました", { ...detail, photoId: id });
+      const detail = storageError(error);
       return { ok: false, errorName: detail.name, errorMessage: detail.message };
     }
   }
-
+  async function releaseOriginalIfUploaded(photoId) {
+    const id = String(photoId || "");
+    const state = await getRawFromStore(PHOTO_SYNC_STORE_NAME, id);
+    if (!state || state.originalUploadStatus !== "uploaded" || state.completedUploadStatus !== "uploaded"
+      || !state.originalItemId || !state.completedItemId
+      || Number(state.originalVerifiedRevision || 0) !== Number(state.originalRevision || 0)
+      || Number(state.completedVerifiedRevision || 0) !== Number(state.completedRevision || 0)) return false;
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction([BLOB_STORE_NAME, PHOTO_STORE_NAME, PHOTO_SYNC_STORE_NAME], "readwrite");
+      const request = tx.objectStore(PHOTO_SYNC_STORE_NAME).get(id);
+      request.onsuccess = () => {
+        const live = request.result || {};
+        if (live.originalUploadStatus !== "uploaded" || live.completedUploadStatus !== "uploaded"
+          || !live.originalItemId || !live.completedItemId
+          || Number(live.originalVerifiedRevision || 0) !== Number(live.originalRevision || 0)
+          || Number(live.completedVerifiedRevision || 0) !== Number(live.completedRevision || 0)) {
+          tx.abort(); reject(new Error("元画像の解放条件が変わりました")); return;
+        }
+        tx.objectStore(BLOB_STORE_NAME).delete(blobKey(id, "original"));
+        const pReq = tx.objectStore(PHOTO_STORE_NAME).get(id);
+        pReq.onsuccess = () => {
+          if (pReq.result) tx.objectStore(PHOTO_STORE_NAME).put({ ...pReq.result, originalBytes: 0 });
+        };
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("元画像解放を中断しました"));
+    });
+    return true;
+  }
   async function deletePhoto(photoId) {
     const id = String(photoId || "");
     const db = await openDB();
     await new Promise((resolve, reject) => {
-      const tx = db.transaction([PHOTO_STORE_NAME, PHOTO_SYNC_STORE_NAME], "readwrite");
-      const photoReq = tx.objectStore(PHOTO_STORE_NAME).delete(id);
+      const tx = db.transaction([PHOTO_STORE_NAME, BLOB_STORE_NAME, PHOTO_SYNC_STORE_NAME], "readwrite");
+      tx.objectStore(PHOTO_STORE_NAME).delete(id);
       tx.objectStore(PHOTO_SYNC_STORE_NAME).delete(id);
+      tx.objectStore(BLOB_STORE_NAME).delete(blobKey(id, "original"));
+      tx.objectStore(BLOB_STORE_NAME).delete(blobKey(id, "completed"));
       tx.oncomplete = () => resolve();
-      photoReq.onerror = () => reject(photoReq.error);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error("写真削除を中断しました"));
     });
   }
-
   async function saveImportSession(session) {
     const db = await openDB();
     const storedSession = { ...(session || {}), id: ACTIVE_IMPORT_SESSION_ID };
@@ -361,15 +358,10 @@
     }
   }
 
+
   window.PhotoStore = Object.freeze({
-    getAllPhotos,
-    getPhotosByCaseId,
-    getPhoto,
-    savePhoto,
-    patchSyncState,
-    deletePhoto,
-    saveImportSession,
-    loadImportSession,
-    deleteImportSession
+    getAllPhotos, getPhotosByCaseId, getPhoto, getPhotoBlob, getPhotoBlobEntry,
+    savePhoto, patchSyncState, releaseOriginalIfUploaded, deletePhoto,
+    saveImportSession, loadImportSession, deleteImportSession, estimatePhotoBytes
   });
 })();

@@ -81,6 +81,12 @@ jobs:
       - name: Case cleanup behavior checks
         run: node tests/case-cleanup.mjs
 
+      - name: Blob photo state and case loading checks
+        run: node tests/photo-blob-state.mjs
+
+      - name: Blob OneDrive upload and revision safety checks
+        run: node tests/photo-blob-sync.mjs
+
       - name: PWA lifecycle behavior checks
         run: node tests/pwa-update-lifecycle.mjs
 

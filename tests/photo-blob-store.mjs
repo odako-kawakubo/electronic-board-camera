@@ -21,6 +21,30 @@ function memoryIndexedDB() {
           if(!working.has(name))throw Error("Store not in transaction: "+name);
           const store=stores.get(name), rows=working.get(name);
           return {
+            openCursor(){
+              const entries=[...rows.values()];
+              let pos=0;
+              const req={result:null,error:null,onsuccess:null,onerror:null};
+              const advance=()=>queueMicrotask(()=>{
+                req.result=pos<entries.length?{value:entries[pos++],continue:advance}:null;
+                req.onsuccess?.({target:req});
+                if(req.result===null) finalize();
+              });
+              pending++;
+              const finish=()=>{
+                pending--;
+                finalize();
+              };
+              const drive=()=>queueMicrotask(()=>{
+                if(aborted){finish();return;}
+                const value=pos<entries.length?entries[pos++]:null;
+                req.result=value===null?null:{value,continue:drive};
+                req.onsuccess?.({target:req});
+                if(value===null) finish();
+              });
+              drive();
+              return req;
+            },
             get(key){return request(()=>rows.get(key)||undefined);},
             getAll(){return request(()=>[...rows.values()]);},
             put(value){
@@ -123,6 +147,10 @@ assert.equal(record.completedRevision,1);
 assert.equal(record.originalRevision,1);
 assert.equal((await api.getPhotoBlob("p","completed")).size,3);
 assert.equal((await api.getPhotoBlob("p","original")).size,3);
+const inventory = await api.inspectBlobInventory();
+assert.equal(inventory.length,2);
+assert.equal(inventory.filter(entry=>entry.caseId==="C").reduce((sum,entry)=>sum+entry.bytes,0),6);
+assert.ok(inventory.every(entry=>entry.validBlob));
 assert.equal((await api.getPhotosByCaseId("C")).length,1);
 assert.equal((await api.getPhotosByCaseId("other")).length,0);
 

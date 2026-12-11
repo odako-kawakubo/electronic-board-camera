@@ -18,11 +18,11 @@ const localStorage = {
   removeItem:k=>data.delete(k)
 };
 const photos = [
-  {id:"1",caseId:"OLD",createdAt:"2026-08-01T10:00:00Z",dataUrl:"data:image/png;base64,AAAA",originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"verified-1"},
+  {id:"1",caseId:"OLD",createdAt:"2026-08-01T10:00:00Z",imageFormat:"blob-v1",completedBytes:3,originalBytes:0,completedRevision:1,completedVerifiedRevision:1,originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"verified-1"},
   {id:"2",caseId:"CURRENT",originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"verified-2"},
   {id:"3",caseId:"PENDING",originalRequired:false,completedUploadStatus:"pending"},
   {id:"4",caseId:"UNKNOWN",originalRequired:true,originalUploadStatus:"uploaded",originalItemId:"",completedUploadStatus:"uploaded",completedItemId:"4"},
-  {id:"legacy",subject:"OLD",originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"legacy"}
+  {id:"legacy",subject:"OLD",legacyStorage:true,originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"legacy"}
 ];
 let locked=false, busy=false, fail=false, deleted=[];
 const sync = {

@@ -53,7 +53,11 @@
   }
   async function inspectCandidates() {
     const sessions = readSessions();
-    const photos = await PhotoStore.getAllPhotos();
+    const [photos, blobRows] = await Promise.all([
+      PhotoStore.getAllPhotos(), PhotoStore.inspectBlobInventory()
+    ]);
+    const blobByKey = new Map(blobRows.map(row => [row.key, row]));
+    const knownPhotos = new Map(photos.map(photo => [String(photo.id), photo]));
     const currentId = String(CaseSession.getCurrentSession()?.id || "");
     const grouped = new Map();
     for (const [id, session] of Object.entries(sessions)) {
@@ -69,8 +73,20 @@
     return [...grouped.values()].map((item) => {
       const photoTimes = item.photos.map(p => when(p.createdAt));
       const lastChangedAt = Math.max(when(item.session?.createdAt), ...photoTimes, 0);
-      const bytes = item.photos.reduce((sum, photo) => sum + estimatedBytes(photo), 0);
+      // メタデータに保存した推定値ではなく、IndexedDBの画像実体で算出。
+      const relatedBlobs = blobRows.filter(row => String(row.caseId) === item.id);
+      const bytes = relatedBlobs.reduce((sum, row) => sum + (row.validBlob ? Number(row.bytes || 0) : 0), 0);
+      const badBlobs = relatedBlobs.filter(row =>
+        !row.validBlob || !["completed", "original"].includes(row.variant) ||
+        !knownPhotos.has(row.id) ||
+        String(knownPhotos.get(row.id)?.caseId || "") !== item.id
+      );
+      const missingBlobs = item.photos.filter(photo => !photo.legacyStorage &&
+        (!blobByKey.has(String(photo.id) + ":completed") ||
+         (Number(photo.originalBytes || 0) > 0 && !blobByKey.has(String(photo.id) + ":original")))
+      );
       const blocked = [];
+      if (badBlobs.length || missingBlobs.length) blocked.push("端末内画像の保存状態に不整合あり");
       if (item.id === currentId) blocked.push("現在作業中の案件");
       if (!item.session) blocked.push("案件情報を確認できません");
       if (item.photos.some(p => p.legacyStorage)) blocked.push("旧形式写真が残っています（自動削除対象外）");

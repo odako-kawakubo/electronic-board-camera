@@ -34,6 +34,8 @@
 
       const activeCaseId = String(window.CaseSession?.getCurrentSession?.()?.id || "");
       selectedCaseKey = activeCaseId ? `case:${activeCaseId}` : getLatestCaseKey();
+      const caseId = selectedCaseKey.startsWith("case:") ? selectedCaseKey.slice(5) : "";
+      await PhotoState.loadCaseImages(caseId);
       const photos = getPreviewPhotos();
       previewIndex = Math.max(0, photos.length - 1);
       setPreviewListMode(false);
@@ -103,6 +105,12 @@
      */
 
     function renderPreview() {
+      const imageCaseId = selectedCaseKey.startsWith("case:") ? selectedCaseKey.slice(5) : "";
+      if (!PhotoState.isCaseLoaded(imageCaseId)) {
+        void PhotoState.loadCaseImages(imageCaseId).then(() => {
+          if (previewOverlay.classList.contains("show")) renderPreview();
+        }).catch(error => { console.error("写真表示に失敗しました", error); showErrorToast("写真を読み込めませんでした"); });
+      }
       const photos = getPreviewPhotos();
       previewOverlay.classList.toggle("board-correction-selecting", isBoardCorrectionSelectMode);
       if (boardCorrectionButton) {
@@ -122,7 +130,8 @@
 
       previewIndex = clamp(previewIndex, 0, photos.length - 1);
       const photo = photos[previewIndex];
-      previewImage.src = photo.dataUrl;
+      if (photo.dataUrl) previewImage.src = photo.dataUrl;
+      else previewImage.removeAttribute("src");
       previewImage.onclick = () => {
         if (isBoardCorrectionSelectMode) {
           selectPhotoForBoardCorrection(previewIndex);
@@ -187,7 +196,8 @@
     }
 
     async function loadOriginalForBoardEdit(photo) {
-      if (photo.baseDataUrl) return photo.baseDataUrl;
+      const local = await PhotoStore.getPhotoBlob(photo.id, "original");
+      if (local instanceof Blob) return blobToDataUrl(local);
       const driveId = String(photo.oneDriveDriveId || "");
       const itemId = String(photo.originalItemId || "");
       if (!driveId || !itemId || String(photo.originalUploadStatus || "") !== "uploaded") {
@@ -275,7 +285,7 @@
         const correctedParts = parseSampleAndPoint(sampleNoInput.value);
         const nextFileName = generatePhotoFileName(correctedParts.sampleNo, correctedParts.pointNo, correctedType.code, photo.id, photo.caseId);
         const correctedPhotoSaved = await PhotoState.update(photo, (draft) => {
-          draft.dataUrl = newDataUrl;
+          draft.dataUrl = newDataUrl; // 画像生成中だけDataURL。保存はBlobへ変換される。
           draft.subjectName = getCurrentSubjectName();
           draft.roomNo = roomNoInput.value.trim();
           draft.status = correctedType.value;
@@ -354,7 +364,9 @@
     async function writePhotoToFileHandle(fileHandle, photo) {
       const writable = await fileHandle.createWritable();
       try {
-        await writable.write(dataUrlToBlob(photo.dataUrl));
+        const blob = await PhotoStore.getPhotoBlob(photo.id, "completed");
+        if (!(blob instanceof Blob)) throw new Error("完成画像を読み込めません");
+        await writable.write(blob);
       } finally {
         await writable.close();
       }
@@ -400,17 +412,20 @@
       return false;
     }
 
-    function downloadPhotosTogether(photos) {
-      photos.forEach((photo, index) => {
-        window.setTimeout(() => {
-          const link = document.createElement("a");
-          link.href = photo.dataUrl;
-          link.download = photo.fileName;
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-        }, index * 180);
-      });
+    async function downloadPhotosTogether(photos) {
+      for (const [index, photo] of photos.entries()) {
+        const blob = await PhotoStore.getPhotoBlob(photo.id, "completed");
+        if (!(blob instanceof Blob)) throw new Error("完成画像を読み込めません");
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = photo.fileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        await new Promise(resolve => setTimeout(resolve, index === photos.length - 1 ? 1500 : 180));
+        URL.revokeObjectURL(url);
+      }
       showToast(photos.length === 1 ? "ダウンロードしました" : `${photos.length}枚をダウンロードします`);
     }
 
@@ -425,10 +440,11 @@
 
       if (navigator.share && navigator.canShare) {
         try {
-          const files = photos.map((photo) => {
-            const blob = dataUrlToBlob(photo.dataUrl);
-            return new File([blob], photo.fileName, { type: "image/jpeg" });
-          });
+          const files = await Promise.all(photos.map(async (photo) => {
+            const blob = await PhotoStore.getPhotoBlob(photo.id, "completed");
+            if (!(blob instanceof Blob)) throw new Error("完成画像を読み込めません");
+            return new File([blob], photo.fileName, { type: blob.type || "image/jpeg" });
+          }));
 
           if (navigator.canShare({ files })) {
             await navigator.share({
@@ -446,22 +462,6 @@
       }
 
       downloadPhotosTogether(photos);
-    }
-
-    function dataUrlToBlob(dataUrl) {
-      const parts = dataUrl.split(",");
-      const header = parts[0];
-      const base64 = parts[1];
-      const mimeMatch = header.match(/:(.*?);/);
-      const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
-      const binary = atob(base64);
-      const array = new Uint8Array(binary.length);
-
-      for (let i = 0; i < binary.length; i++) {
-        array[i] = binary.charCodeAt(i);
-      }
-
-      return new Blob([array], { type: mime });
     }
 
     function setupPreviewSwipe() {

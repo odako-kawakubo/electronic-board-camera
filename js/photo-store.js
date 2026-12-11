@@ -171,6 +171,34 @@
   async function getPhotoBlob(id, variant = "completed") {
     return (await getPhotoBlobEntry(id, variant))?.blob || null;
   }
+  // 保存領域の実体を読み取り専用で検査する。画像のBlob自体は呼出元へ保持しない。
+  async function inspectBlobInventory() {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const rows = [];
+      const tx = db.transaction(BLOB_STORE_NAME, "readonly");
+      const cursor = tx.objectStore(BLOB_STORE_NAME).openCursor();
+      cursor.onsuccess = () => {
+        const item = cursor.result;
+        if (!item) return;
+        const row = item.value || {};
+        const key = String(row.key || "");
+        const cut = key.lastIndexOf(":");
+        const variant = cut >= 0 ? key.slice(cut + 1) : "";
+        rows.push({
+          key, id: cut >= 0 ? key.slice(0, cut) : "",
+          caseId: String(row.caseId || ""), variant,
+          bytes: row.blob instanceof Blob ? row.blob.size : null,
+          revision: Number(row.revision || 0),
+          validBlob: row.blob instanceof Blob
+        });
+        item.continue();
+      };
+      cursor.onerror = () => reject(cursor.error || new Error("画像データ検査に失敗しました"));
+      tx.oncomplete = () => resolve(rows);
+      tx.onabort = tx.onerror = () => reject(tx.error || new Error("画像データ検査が中断されました"));
+    });
+  }
   function estimatePhotoBytes(photo) {
     return Number(photo?.completedBytes || 0) + Number(photo?.originalBytes || 0)
       + (photo?.completedBlob instanceof Blob ? photo.completedBlob.size : 0);
@@ -368,7 +396,7 @@
 
 
   window.PhotoStore = Object.freeze({
-    getAllPhotos, getPhotosByCaseId, getPhoto, getPhotoBlob, getPhotoBlobEntry,
+    getAllPhotos, getPhotosByCaseId, getPhoto, getPhotoBlob, getPhotoBlobEntry, inspectBlobInventory,
     savePhoto, patchSyncState, releaseOriginalIfUploaded, deletePhoto,
     saveImportSession, loadImportSession, deleteImportSession, estimatePhotoBytes
   });

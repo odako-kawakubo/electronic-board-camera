@@ -25,12 +25,8 @@
     return Number.isFinite(time) ? time : 0;
   };
   const estimatedBytes = (photo) => {
-    // data URL はbase64で保存されるため画像バイト数を概算する。
-    return ["dataUrl", "baseDataUrl"].reduce((n, field) => {
-      const data = String(photo[field] || "");
-      const comma = data.indexOf(",");
-      return n + (comma >= 0 ? Math.ceil((data.length - comma - 1) * 0.75) : 0);
-    }, 0);
+    // 永続画像はBlobで保持し、サイズはphotosの画像バイト数から集計する。
+    return Number(photo.completedBytes || 0) + Number(photo.originalBytes || 0);
   };
   function readSessions() {
     const data = JSON.parse(localStorage.getItem(SESSION_MAP_KEY) || "{}");
@@ -77,7 +73,12 @@
       const blocked = [];
       if (item.id === currentId) blocked.push("現在作業中の案件");
       if (!item.session) blocked.push("案件情報を確認できません");
-      if (item.photos.some(p => !uploaded(p))) blocked.push("未送信または送信先未確認の写真あり");
+      if (item.photos.some(p => p.legacyStorage)) blocked.push("旧形式写真が残っています（自動削除対象外）");
+      if (item.photos.some(p => !uploaded(p) ||
+        (Number(p.completedRevision || 0) !== Number(p.completedVerifiedRevision || 0)) ||
+        (p.originalRequired !== false && !p.legacyStorage &&
+          Number(p.originalRevision || 0) !== Number(p.originalVerifiedRevision || 0))
+      )) blocked.push("未送信または送信先未確認の写真あり");
       if (item.photos.some(p => Boolean(PhotoOneDriveSync.getLiveState?.(p.id)))) blocked.push("送信処理中");
       const subject = item.session?.projectName || item.photos.at(-1)?.subjectName ||
         item.photos.at(-1)?.subject || "案件名未設定";

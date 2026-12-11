@@ -59,34 +59,45 @@
 
     async function getPhotoStorageMetrics() {
       try {
-        if (!window.PhotoStore || typeof PhotoStore.getAllPhotos !== "function") {
-          return { photoCount: null, photoBytes: null, averagePhotoBytes: null };
+        if (typeof PhotoStore?.getAllPhotos !== "function" ||
+            typeof PhotoStore?.inspectBlobInventory !== "function")
+          throw new Error("保存領域の診断機能が利用できません");
+        const [allPhotos, blobs] = await Promise.all([
+          PhotoStore.getAllPhotos(), PhotoStore.inspectBlobInventory()
+        ]);
+        // Blob専用の容量情報。旧形式は破棄・変換せず今回の集計対象外とする。
+        const photos = allPhotos.filter(photo => !photo.legacyStorage);
+        const known = new Map(photos.map(photo => [String(photo.id), photo]));
+        const blobMap = new Map(blobs.map(row => [row.key, row]));
+        let completedBytes = 0, originalBytes = 0;
+        let completedCount = 0, originalCount = 0;
+        let invalidBlobCount = 0, orphanBlobCount = 0, missingBlobCount = 0;
+        const photoBytesById = new Map();
+        for (const row of blobs) {
+          const photo = known.get(row.id);
+          const aligned = photo && String(photo.caseId || "") === row.caseId;
+          const valid = row.validBlob && Number.isFinite(row.bytes) &&
+            ["completed", "original"].includes(row.variant);
+          if (!valid) invalidBlobCount += 1;
+          if (!aligned || !valid) { orphanBlobCount += 1; continue; }
+          if (row.variant === "completed") { completedBytes += row.bytes; completedCount += 1; }
+          else { originalBytes += row.bytes; originalCount += 1; }
+          photoBytesById.set(row.id, (photoBytesById.get(row.id) || 0) + row.bytes);
         }
-
-        const photos = await PhotoStore.getAllPhotos();
-        let photoBytes = 0;
-        let storedPhotoCount = 0;
-        let legacyPhotoCount = 0;
         for (const photo of photos) {
-          if (photo.legacyStorage) {
-            legacyPhotoCount += 1;
-            photoBytes += Number(photo.legacyBytes || 0);
-            continue;
-          }
-          storedPhotoCount += 1;
-          photoBytes += Number(photo.completedBytes || 0) + Number(photo.originalBytes || 0);
+          const id = String(photo.id);
+          if (!blobMap.has(id + ":completed")) missingBlobCount += 1;
+          if (Number(photo.originalBytes || 0) > 0 && !blobMap.has(id + ":original"))
+            missingBlobCount += 1;
         }
+        const photoBytes = completedBytes + originalBytes;
         return {
-          photoCount: photos.length,
-          photoBytes,
-          legacyPhotoCount,
-          // 新規撮影1件の見積りにはBlob保存写真だけを使う。
-          averagePhotoBytes: storedPhotoCount ? photos
-            .filter(photo => !photo.legacyStorage)
-            .reduce((sum, photo) => sum + Number(photo.completedBytes || 0) + Number(photo.originalBytes || 0), 0) / storedPhotoCount : null
+          photoCount: photos.length, photoBytes, completedBytes, originalBytes,
+          completedCount, originalCount, orphanBlobCount, invalidBlobCount, missingBlobCount,
+          averagePhotoBytes: photos.length ? photoBytes / photos.length : null
         };
       } catch (error) {
-        console.log("写真データ容量の集計に失敗しました", error);
+        console.warn("画像保存領域の実測に失敗しました", error);
         return { photoCount: null, photoBytes: null, averagePhotoBytes: null };
       }
     }
@@ -150,8 +161,13 @@
       if (status.photoCount === null || status.photoBytes === null) {
         lines.push("写真データ：確認不可");
       } else {
-        lines.push(`写真：${status.photoCount}枚 / 約${formatStorageBytes(status.photoBytes)}`);
-        if (status.legacyPhotoCount) lines.push(`うち旧形式：${status.legacyPhotoCount}枚（概算）`);
+        lines.push(`写真：${status.photoCount}枚 / ${formatStorageBytes(status.photoBytes)}（Blob実測）`);
+        lines.push(`完成画像：${status.completedCount}件 / ${formatStorageBytes(status.completedBytes)}`);
+        lines.push(`元画像：${status.originalCount}件 / ${formatStorageBytes(status.originalBytes)}`);
+        if (status.orphanBlobCount || status.missingBlobCount || status.invalidBlobCount) {
+          lines.push(`保存データ要確認：孤立・所属不一致${status.orphanBlobCount}件 / 画像欠損${status.missingBlobCount}件 / 形式不正${status.invalidBlobCount}件`);
+          lines.push("不整合がある場合、写真データを削除せず確認してください。");
+        }
       }
 
       if (status.usage === null) {
@@ -164,6 +180,10 @@
         lines.push(`推定空き容量：約${formatStorageBytes(free)}`);
       }
 
+      if (status.usage !== null && status.quota > 0 &&
+          status.usage / status.quota >= 0.8) {
+        lines.push("保存容量の上限に近づいています。送信済みの過去案件を整理してください。");
+      }
       if (status.remainingPhotos === null) {
         lines.push(status.photoCount === 0 ? "推定撮影可能枚数：1枚撮影後に算出" : "推定撮影可能枚数：算出不可");
       } else {

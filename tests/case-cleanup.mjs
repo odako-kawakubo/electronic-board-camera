@@ -24,6 +24,12 @@ const photos = [
   {id:"4",caseId:"UNKNOWN",originalRequired:true,originalUploadStatus:"uploaded",originalItemId:"",completedUploadStatus:"uploaded",completedItemId:"4"},
   {id:"legacy",subject:"OLD",legacyStorage:true,originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"legacy"}
 ];
+const blobRows = [
+  {key:"1:completed",id:"1",caseId:"OLD",variant:"completed",bytes:3,validBlob:true},
+  {key:"2:completed",id:"2",caseId:"CURRENT",variant:"completed",bytes:4,validBlob:true},
+  {key:"3:completed",id:"3",caseId:"PENDING",variant:"completed",bytes:4,validBlob:true},
+  {key:"4:completed",id:"4",caseId:"UNKNOWN",variant:"completed",bytes:4,validBlob:true}
+];
 let locked=false, busy=false, fail=false, deleted=[];
 const sync = {
   getLiveState:()=>"",
@@ -42,7 +48,7 @@ const PhotoState = {deleteMany:async(targets)=>{
   return {ok:failed.length===0,failed};
 }};
 const mockEl={addEventListener(){},classList:{add(){},remove(){}},replaceChildren(){},appendChild(){},set textContent(v){},get textContent(){return""}};
-const context={window:{},document:{getElementById:()=>mockEl},localStorage,PhotoStore:{getAllPhotos:async()=>photos.slice()},PhotoState,PhotoOneDriveSync:sync,CaseSession:{getCurrentSession:()=>({id:"CURRENT"})},AppDialog:{confirm:async()=>true},console};
+const context={window:{},document:{getElementById:()=>mockEl},localStorage,PhotoStore:{getAllPhotos:async()=>photos.slice(),inspectBlobInventory:async()=>blobRows.slice()},PhotoState,PhotoOneDriveSync:sync,CaseSession:{getCurrentSession:()=>({id:"CURRENT"})},AppDialog:{confirm:async()=>true},console};
 vm.runInNewContext(readFileSync(new URL("../js/case-cleanup.js",import.meta.url),"utf8"),context);
 const api=context.window.CaseCleanup;
 let list=await api.inspectCandidates();
@@ -52,6 +58,11 @@ assert.equal(by("EMPTY").canDelete,true);
 for(const id of ["CURRENT","PENDING","UNKNOWN"])assert.equal(by(id).canDelete,false,id);
 assert.equal(by("OLD").photos.length,1);
 assert.equal(by("OLD").bytes,3);
+blobRows.push({key:"orphan:completed",id:"orphan",caseId:"EMPTY",variant:"completed",bytes:8,validBlob:true});
+list=await api.inspectCandidates();
+assert.equal(list.find(x=>x.id==="EMPTY").canDelete,false,"orphan Blob must block cleanup");
+blobRows.pop();
+list=await api.inspectCandidates();
 assert.ok(!list.some(x=>x.id==="legacy"));
 busy=true;await assert.rejects(api.deleteOne("OLD"));busy=false;
 assert.equal(photos.length,5);

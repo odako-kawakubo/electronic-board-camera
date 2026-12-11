@@ -1,162 +1,168 @@
 /*
- * ============================================================
- * photo-state.js - 画面側写真状態 / PhotoStore更新窓口
- * ============================================================
- * 責務:
- * - capturedPhotosを所有する
- * - 画像本体の永続更新とOneDrive同期情報の軽量更新を分離する
- * - selectedはUI一時状態としてメモリだけで管理する
- * ============================================================
+ * photo-state.js - 画面用メタ情報と現在案件の完成画像URLだけ保持する。
+ * 全案件の画像Blobは常駐させない。URL解放は端末の保存データを削除しない。
  */
-
 const capturedPhotos = [];
-
 (function () {
   "use strict";
-
   const listeners = [];
+  const localUrls = new Map();
+  let loadedCaseId = null;
+  let loading = null;
+  let imageSession = 0;
 
   function publish(change) {
-    listeners.slice().forEach((callback) => {
-      try { callback(change || {}); } catch (error) { console.warn("写真状態購読処理に失敗しました", error); }
+    listeners.slice().forEach(fn => {
+      try { fn(change || {}); } catch (e) { console.warn("写真状態購読処理に失敗しました", e); }
     });
   }
-
-  function subscribe(callback) {
-    if (typeof callback !== "function") return () => {};
-    listeners.push(callback);
-    return () => {
-      const index = listeners.indexOf(callback);
-      if (index >= 0) listeners.splice(index, 1);
-    };
+  function subscribe(fn) {
+    if (typeof fn !== "function") return () => {};
+    listeners.push(fn);
+    return () => { const index = listeners.indexOf(fn); if (index >= 0) listeners.splice(index, 1); };
   }
-
-  function restoreObject(target, snapshot) {
-    Object.keys(target).forEach((key) => {
-      if (!(key in snapshot)) delete target[key];
-    });
-    Object.assign(target, snapshot);
+  function revoke(id) {
+    const url = localUrls.get(id);
+    if (url) URL.revokeObjectURL(url);
+    localUrls.delete(id);
   }
-
+  function clearImages() {
+    for (const id of [...localUrls.keys()]) revoke(id);
+    capturedPhotos.forEach(p => { delete p.dataUrl; delete p.baseDataUrl; });
+  }
+  function forCase(photo, caseId) { return String(photo.caseId || "") === String(caseId || ""); }
+  function isCaseLoaded(caseId) { return loadedCaseId === String(caseId || "") && !loading; }
+  async function loadCaseImages(caseId) {
+    const id = String(caseId || "");
+    if (loadedCaseId === id && !loading) return;
+    if (loading?.id === id) return loading.promise;
+    const serial = ++imageSession;
+    loadedCaseId = null;
+    clearImages();
+    const promise = (async () => {
+      for (const photo of capturedPhotos) {
+        if (serial !== imageSession) return;
+        if (!forCase(photo, id) || photo.legacyStorage) continue;
+        const blob = await PhotoStore.getPhotoBlob(photo.id, "completed");
+        if (serial !== imageSession) return;
+        if (blob instanceof Blob) {
+          const url = URL.createObjectURL(blob);
+          localUrls.set(photo.id, url);
+          photo.dataUrl = url; // UI一時参照。IndexedDBへは保存しない
+        }
+      }
+      if (serial === imageSession) {
+        loadedCaseId = id;
+        publish({ type: "images", caseId: id, persisted: false });
+      }
+    })();
+    loading = { id, promise };
+    try { await promise; } finally { if (loading?.promise === promise) loading = null; }
+  }
   async function reload() {
+    ++imageSession;
+    clearImages();
+    loadedCaseId = null;
     const photos = await PhotoStore.getAllPhotos();
-    photos.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
-    photos.forEach((photo) => { photo.selected = false; });
+    photos.sort((a, b) => Date.parse(a.createdAt || "") - Date.parse(b.createdAt || ""));
     capturedPhotos.splice(0, capturedPhotos.length, ...photos);
-    publish({ type: "reload", persisted: true });
+    const current = String(window.CaseSession?.getCurrentSession?.()?.id || "");
+    if (current) await loadCaseImages(current);
+    publish({ type: "reload", persisted: false });
     return capturedPhotos;
   }
-
   async function addNew(photo) {
     const result = await PhotoStore.savePhoto(photo);
-    if (!result || !result.ok) return result || { ok: false, errorName: "UnknownError", errorMessage: "保存できませんでした" };
-    photo.selected = false;
-    capturedPhotos.push(photo);
+    if (!result?.ok) return result;
+    const stored = await PhotoStore.getPhoto(photo.id);
+    stored.selected = false;
+    capturedPhotos.push(stored);
+    if (loadedCaseId === String(stored.caseId || "")) {
+      const blob = await PhotoStore.getPhotoBlob(stored.id, "completed");
+      if (blob) { const url = URL.createObjectURL(blob); localUrls.set(stored.id, url); stored.dataUrl = url; }
+    }
     publish({ type: "add", photoId: photo.id, persisted: true });
     return result;
   }
-
+  function updateVisibleRecord(photo, saved) {
+    const selected = photo.selected;
+    const url = localUrls.get(photo.id);
+    for (const field of Object.keys(photo)) delete photo[field];
+    Object.assign(photo, saved, { selected });
+    if (url) photo.dataUrl = url;
+  }
   async function update(photo, mutator) {
-    if (!photo || typeof mutator !== "function") {
-      return { ok: false, errorName: "InvalidPhotoUpdate", errorMessage: "更新対象が不正です" };
-    }
-    const previous = { ...photo };
-    mutator(photo);
-    const result = await PhotoStore.savePhoto(photo);
-    if (!result || !result.ok) {
-      restoreObject(photo, previous);
-      return result || { ok: false, errorName: "UnknownError", errorMessage: "保存できませんでした" };
+    if (!photo || typeof mutator !== "function") return { ok: false, errorMessage: "更新対象が不正です" };
+    const draft = { ...photo };
+    mutator(draft);
+    const changedCompleted = typeof draft.dataUrl === "string" && draft.dataUrl.startsWith("data:");
+    const result = await PhotoStore.savePhoto(draft);
+    if (!result?.ok) return result;
+    updateVisibleRecord(photo, await PhotoStore.getPhoto(photo.id));
+    if (changedCompleted && localUrls.has(photo.id)) {
+      revoke(photo.id);
+      const blob = await PhotoStore.getPhotoBlob(photo.id, "completed");
+      if (blob) {
+        const url = URL.createObjectURL(blob);
+        localUrls.set(photo.id, url);
+        photo.dataUrl = url;
+      }
     }
     publish({ type: "update", photoId: photo.id, persisted: true });
     return result;
   }
-
   async function patchById(photoId, patch, { notify = true } = {}) {
     const id = String(photoId || "");
-    if (!id || !patch || typeof patch !== "object") {
-      return { ok: false, errorName: "InvalidPhotoPatch", errorMessage: "更新内容が不正です" };
-    }
-
-    let photo = capturedPhotos.find((item) => item.id === id) || null;
-    const isLiveObject = Boolean(photo);
-    if (!photo) photo = await PhotoStore.getPhoto(id);
-    if (!photo) return { ok: false, errorName: "PhotoNotFound", errorMessage: "写真が見つかりません" };
-
-    const previous = { ...photo };
-    Object.assign(photo, patch);
-    const result = await PhotoStore.savePhoto(photo);
-    if (!result || !result.ok) {
-      if (isLiveObject) restoreObject(photo, previous);
-      return result || { ok: false, errorName: "UnknownError", errorMessage: "保存できませんでした" };
-    }
+    if (!id || !patch || typeof patch !== "object") return { ok: false, errorMessage: "更新内容が不正です" };
+    const live = capturedPhotos.find(p => p.id === id) || null;
+    const base = live || await PhotoStore.getPhoto(id);
+    if (!base) return { ok: false, errorMessage: "写真がありません" };
+    const result = await PhotoStore.savePhoto({ ...base, ...patch });
+    if (!result?.ok) return result;
+    if (live) updateVisibleRecord(live, await PhotoStore.getPhoto(id));
     if (notify) publish({ type: "patch", photoId: id, persisted: true });
     return result;
   }
-
-  async function patchSyncById(photoId, patch, { notify = true } = {}) {
-    const id = String(photoId || "");
-    if (!id || !patch || typeof patch !== "object") {
-      return { ok: false, errorName: "InvalidPhotoSyncPatch", errorMessage: "同期情報が不正です" };
-    }
-
-    const result = await PhotoStore.patchSyncState(id, patch);
-    if (!result?.ok) return result || { ok: false, errorName: "UnknownError", errorMessage: "同期情報を保存できませんでした" };
-
-    const photo = capturedPhotos.find((item) => item.id === id) || null;
-    if (photo && result.syncState) Object.assign(photo, result.syncState);
-    if (notify) publish({ type: "sync", photoId: id, persisted: true });
+  async function patchSyncById(photoId, patch, { notify = true, expected = null } = {}) {
+    const result = await PhotoStore.patchSyncState(photoId, patch, expected);
+    if (!result?.ok) return result;
+    const photo = capturedPhotos.find(p => p.id === String(photoId)) || null;
+    if (photo) Object.assign(photo, result.syncState);
+    if (notify) publish({ type: "sync", photoId: String(photoId), persisted: true });
     return result;
   }
-
   function setSelected(photo, selected, { notify = true } = {}) {
-    if (!photo) return { ok: false, errorName: "PhotoNotFound", errorMessage: "写真が見つかりません" };
+    if (!photo) return { ok: false };
     photo.selected = Boolean(selected);
     if (notify) publish({ type: "selection", photoId: photo.id, persisted: false });
     return { ok: true };
   }
-
   function setManySelected(photos, selected) {
     const targets = Array.from(photos || []).filter(Boolean);
-    const value = Boolean(selected);
-    targets.forEach((photo) => { photo.selected = value; });
-    publish({ type: "selection-many", photoIds: targets.map((photo) => photo.id), persisted: false });
+    targets.forEach(photo => { photo.selected = Boolean(selected); });
+    publish({ type: "selection-many", photoIds: targets.map(p => p.id), persisted: false });
     return { ok: true, count: targets.length };
   }
-
   async function deleteMany(photos) {
-    const targets = Array.from(photos || []).filter(Boolean);
-    const deletedIds = new Set();
-    const failed = [];
-
-    for (const photo of targets) {
+    const failed = [], deletedIds = new Set();
+    for (const photo of Array.from(photos || []).filter(Boolean)) {
       try {
+        if (photo.legacyStorage) throw new Error("旧形式の写真は今回の更新では削除できません");
         await PhotoStore.deletePhoto(photo.id);
+        revoke(photo.id);
         deletedIds.add(photo.id);
-      } catch (error) {
-        failed.push({ photo, error });
-      }
+      } catch (error) { failed.push({ photo, error }); }
     }
-
     if (deletedIds.size) {
       for (let i = capturedPhotos.length - 1; i >= 0; i--) {
         if (deletedIds.has(capturedPhotos[i].id)) capturedPhotos.splice(i, 1);
       }
-      publish({ type: "delete", photoIds: Array.from(deletedIds), persisted: true });
+      publish({ type: "delete", photoIds: [...deletedIds], persisted: true });
     }
-
     return { ok: failed.length === 0, deletedIds, failed };
   }
-
   window.PhotoState = Object.freeze({
-    items: capturedPhotos,
-    reload,
-    addNew,
-    update,
-    patchById,
-    patchSyncById,
-    setSelected,
-    setManySelected,
-    deleteMany,
-    subscribe
+    items: capturedPhotos, reload, addNew, update, patchById, patchSyncById,
+    loadCaseImages, isCaseLoaded, setSelected, setManySelected, deleteMany, subscribe
   });
 })();

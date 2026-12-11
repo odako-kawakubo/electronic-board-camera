@@ -6,7 +6,7 @@
  * - 仮案件は案件フォルダ直下、正式案件は「採取写真」へcompletedを保存し、originalは各保存先配下の「元画像」へ保存する
  * - yellow(uploading/verifying)はメモリ上だけ。DBはpending/uploadedを保持する
  * - upload後にitemIdで実在確認してからuploadedへ進める
- * - original/completed両方確認後、端末内の元画像(baseDataUrl)だけ解放する
+ * - original/completed両方の版一致を確認後、端末内の元画像Blobだけ解放する
  * - 完成画像の新しい版はOneDrive上の既存名を見て枝番を決定し、上書きしない
  * - 案件切替 / 写真保存 / 接続復帰 / online復帰で現在案件を再判定する
  * ============================================================
@@ -317,16 +317,18 @@
       photo.completedUploadStatus !== "uploaded"));
     if (legacyPending) return { ok: false, reason: "legacy-pending", uploaded: 0 };
     let uploaded = 0;
+    let failed = 0;
     for (const photo of photos) {
       const plans = await buildVariantPlan(photo, folders);
       for (const plan of plans) {
         const result = await uploadVariant(photo, plan);
         if (result?.uploaded) uploaded += 1;
+        else failed += 1;
       }
       if (!photo.legacyStorage) await releaseLocalOriginalIfSafe(photo);
     }
 
-    return { ok:true, uploaded, caseId: session.id };
+    return { ok: failed === 0, uploaded, failed, caseId: session.id };
   }
 
 
@@ -347,7 +349,12 @@
       do {
         rerunRequested = false;
         rerunCaseId = "";
-        lastResult = await runCaseSync(nextCaseId);
+        try {
+          lastResult = await runCaseSync(nextCaseId);
+        } catch (error) {
+          console.warn("写真同期を安全に中断しました", error);
+          lastResult = { ok: false, reason: "sync-error", error: String(error?.message || error), uploaded: 0 };
+        }
         nextCaseId = rerunCaseId;
       } while (rerunRequested);
       return lastResult;

@@ -16,6 +16,7 @@
 
     const storagePersistenceText = document.getElementById("storagePersistenceText");
     const storageUsageText = document.getElementById("storageUsageText");
+    const storageCapacityNotice = document.getElementById("storageCapacityNotice");
 
     document.addEventListener("DOMContentLoaded", async () => {
       await initializePersistentStorage();
@@ -69,20 +70,22 @@
         const photos = allPhotos.filter(photo => !photo.legacyStorage);
         const known = new Map(photos.map(photo => [String(photo.id), photo]));
         const blobMap = new Map(blobs.map(row => [row.key, row]));
-        let completedBytes = 0, originalBytes = 0;
+        let completedBytes = 0, originalBytes = 0, orphanBlobBytes = 0;
         let completedCount = 0, originalCount = 0;
         let invalidBlobCount = 0, orphanBlobCount = 0, missingBlobCount = 0;
-        const photoBytesById = new Map();
         for (const row of blobs) {
           const photo = known.get(row.id);
           const aligned = photo && String(photo.caseId || "") === row.caseId;
           const valid = row.validBlob && Number.isFinite(row.bytes) &&
             ["completed", "original"].includes(row.variant);
           if (!valid) invalidBlobCount += 1;
-          if (!aligned || !valid) { orphanBlobCount += 1; continue; }
+          if (!aligned || !valid) {
+            orphanBlobCount += 1;
+            if (Number.isFinite(row.bytes)) orphanBlobBytes += row.bytes;
+            continue;
+          }
           if (row.variant === "completed") { completedBytes += row.bytes; completedCount += 1; }
           else { originalBytes += row.bytes; originalCount += 1; }
-          photoBytesById.set(row.id, (photoBytesById.get(row.id) || 0) + row.bytes);
         }
         for (const photo of photos) {
           const id = String(photo.id);
@@ -90,11 +93,12 @@
           if (Number(photo.originalBytes || 0) > 0 && !blobMap.has(id + ":original"))
             missingBlobCount += 1;
         }
-        const photoBytes = completedBytes + originalBytes;
+        const activePhotoBytes = completedBytes + originalBytes;
+        const photoBytes = activePhotoBytes + orphanBlobBytes;
         return {
           photoCount: photos.length, photoBytes, completedBytes, originalBytes,
-          completedCount, originalCount, orphanBlobCount, invalidBlobCount, missingBlobCount,
-          averagePhotoBytes: photos.length ? photoBytes / photos.length : null
+          completedCount, originalCount, orphanBlobCount, orphanBlobBytes, invalidBlobCount, missingBlobCount,
+          averagePhotoBytes: photos.length ? activePhotoBytes / photos.length : null
         };
       } catch (error) {
         console.warn("画像保存領域の実測に失敗しました", error);
@@ -165,7 +169,7 @@
         lines.push(`完成画像：${status.completedCount}件 / ${formatStorageBytes(status.completedBytes)}`);
         lines.push(`元画像：${status.originalCount}件 / ${formatStorageBytes(status.originalBytes)}`);
         if (status.orphanBlobCount || status.missingBlobCount || status.invalidBlobCount) {
-          lines.push(`保存データ要確認：孤立・所属不一致${status.orphanBlobCount}件 / 画像欠損${status.missingBlobCount}件 / 形式不正${status.invalidBlobCount}件`);
+          lines.push(`保存データ要確認：孤立・所属不一致${status.orphanBlobCount}件（${formatStorageBytes(status.orphanBlobBytes)}） / 画像欠損${status.missingBlobCount}件 / 形式不正${status.invalidBlobCount}件`);
           lines.push("不整合がある場合、写真データを削除せず確認してください。");
         }
       }
@@ -180,9 +184,12 @@
         lines.push(`推定空き容量：約${formatStorageBytes(free)}`);
       }
 
-      if (status.usage !== null && status.quota > 0 &&
-          status.usage / status.quota >= 0.8) {
-        lines.push("保存容量の上限に近づいています。送信済みの過去案件を整理してください。");
+      const nearCapacity = (status.usage !== null && status.quota > 0 &&
+        status.usage / status.quota >= 0.8) ||
+        (status.remainingPhotos !== null && status.remainingPhotos < 100);
+      if (storageCapacityNotice) storageCapacityNotice.style.display = nearCapacity ? "" : "none";
+      if (nearCapacity) {
+        lines.push("推定空き容量が少なくなっています。送信済みの過去案件を整理してください。");
       }
       if (status.remainingPhotos === null) {
         lines.push(status.photoCount === 0 ? "推定撮影可能枚数：1枚撮影後に算出" : "推定撮影可能枚数：算出不可");

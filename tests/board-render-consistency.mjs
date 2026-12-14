@@ -75,4 +75,93 @@ assert.equal(classes.has("board-edit-single-field"),false);
 assert.equal(finishContext.boardEditFieldDoneButton.hidden,true);
 assert.equal(blurCount,1);
 assert.ok(redrawCount>=1,"縮小状態解除後に右プレビューを再描画する");
-console.log("Board normalized Canvas coordinates and stable text wrap PASS");
+
+ 
+// 文字サイズは全5項目で現在値が表示され、入力フォーカスを保持したまま変更できる。
+const functionNames = [
+  ["updateBoardEditTextSizeDisplay", "selectBoardEditField"],
+  ["selectBoardEditField", "scheduleBoardEditCanvasRender"],
+  ["adjustSelectedBoardEditTextSize", "resetSelectedBoardEditTextSize"],
+  ["resetSelectedBoardEditTextSize", "toggleBoardEditModeFromForm"],
+  ["setupReliableBoardEditControls", "forceFinishBoardEdit"]
+];
+const extracts = functionNames.map(([startName, endName]) => {
+  const begin = source.indexOf("    function " + startName + "(");
+  const end = source.indexOf("    " + (endName === "forceFinishBoardEdit" ? "let boardEditFinishRunning" : "function " + endName + "("), begin);
+  assert.ok(begin >= 0 && end > begin, "function extract: " + startName);
+  return source.slice(begin, end);
+});
+const sizeNames = ["subject", "address", "room", "sample", "date"];
+const sizeDefaults = [18, 17, 24, 24, 24];
+const sizeLimits = [[12,32],[12,32],[12,36],[12,36],[14,34]];
+const buttonIds = ["boardEditSizeDownButton", "boardEditSizeUpButton", "boardEditSizeResetButton"];
+const buttonEvents = {};
+for (const id of buttonIds) buttonEvents[id] = {};
+let focusLost = 0, drawRequests = 0;
+const mockFieldSizes = Object.fromEntries(sizeNames.map((name, index) => [name, sizeDefaults[index]]));
+const selectedLabel = {textContent:""};
+const sizeDisplay = {textContent:""};
+const sizeContext = {
+  boardEditCurrentTextSize:sizeDisplay,
+  boardEditSelectedFieldLabel:selectedLabel,
+  boardEditSelectedField:"subject",
+  boardEditDraft:{fieldTextSize:mockFieldSizes},
+  boardFieldTextSize:mockFieldSizes,
+  boardEditModeSelect:{value:"sampling"},
+  scheduleBoardEditCanvasRender:()=>{drawRequests++;},
+  pushBoardEditHistoryDebounced:()=>{},
+  showToast:()=>{},
+  clamp:(v,low,high)=>Math.min(Math.max(v,low),high),
+  document:{
+    activeElement:{blur:()=>{focusLost++;}},
+    querySelectorAll:()=>[{dataset:{boardField:"room"},classList:{toggle(){}}}],
+    getElementById:id=>buttonEvents[id]?{
+      dataset:buttonEvents[id].dataset ||= {},
+      addEventListener(type, fn){buttonEvents[id][type]=fn;}
+    }:null
+  }
+};
+vm.runInNewContext(extracts.join("\n")+";globalThis.choose=selectBoardEditField;globalThis.setup=setupReliableBoardEditControls;",sizeContext);
+sizeContext.setup();
+const tap = id => {
+  const event={preventDefault(){},stopPropagation(){}};
+  buttonEvents[id].pointerdown(event);
+  buttonEvents[id].click(event);
+};
+for (let i=0;i<sizeNames.length;i++){
+  const field=sizeNames[i];
+  sizeContext.choose(field);
+  assert.equal(selectedLabel.textContent,["件名","住所","採取箇所","試料No.","日付"][i]);
+  assert.equal(sizeDisplay.textContent,String(sizeDefaults[i]));
+  const downSteps=sizeDefaults[i]-sizeLimits[i][0];
+  for(let count=0;count<downSteps;count++){
+    tap(buttonIds[0]);
+    assert.equal(sizeDisplay.textContent,String(sizeDefaults[i]-count-1),field+" A- "+count);
+  }
+  tap(buttonIds[0]);
+  assert.equal(sizeDisplay.textContent,String(sizeLimits[i][0]),field+" min");
+  tap(buttonIds[2]);
+  assert.equal(sizeDisplay.textContent,String(sizeDefaults[i]),field+" reset");
+  const upSteps=sizeLimits[i][1]-sizeDefaults[i];
+  for(let count=0;count<upSteps;count++){
+    tap(buttonIds[1]);
+    assert.equal(sizeDisplay.textContent,String(sizeDefaults[i]+count+1),field+" A+ "+count);
+  }
+  tap(buttonIds[1]);
+  assert.equal(sizeDisplay.textContent,String(sizeLimits[i][1]),field+" max");
+  tap(buttonIds[2]);
+}
+assert.equal(focusLost,0,"文字サイズ操作中の入力フォーカスは維持される");
+assert.ok(drawRequests > 50,"全サイズ変更でCanvas再描画が予約される");
+assert.ok(!buttonEvents.boardEditSizeDownButton.pointerup,"pointerupとclickを二重登録しない");
+data.roomNo="採取箇所ABC";
+data.fieldTextSize.room=24;
+const roomFontAt24=drawAt(390,242).text.find(item=>item[0]===data.roomNo)?.[3];
+data.fieldTextSize.room=20;
+const roomFontAt20=drawAt(390,242).text.find(item=>item[0]===data.roomNo)?.[3];
+data.fieldTextSize.room=12;
+const roomFontAt12=drawAt(390,242).text.find(item=>item[0]===data.roomNo)?.[3];
+assert.ok(roomFontAt24>roomFontAt20 && roomFontAt20>roomFontAt12,
+  "採取箇所の文字サイズは24から20、12へ段階的に小さくなる");
+
+console.log("Board drawing, selected size display and editing text controls PASS");

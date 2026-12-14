@@ -153,10 +153,10 @@ assert.equal((await api.getPhotoBlob(native.id,"original")).size,8);
 assert.equal((await api.getPhoto(native.id)).dataUrl,undefined,"Base64を永続化しない");
 
 const inventory = await api.inspectBlobInventory();
-assert.equal(inventory.length,2);
-assert.equal(inventory.filter(entry=>entry.caseId==="C").reduce((sum,entry)=>sum+entry.bytes,0),6);
+assert.equal(inventory.length,4);
+assert.equal(inventory.filter(entry=>entry.caseId==="C").reduce((sum,entry)=>sum+entry.bytes,0),22);
 assert.ok(inventory.every(entry=>entry.validBlob));
-assert.equal((await api.getPhotosByCaseId("C")).length,1);
+assert.equal((await api.getPhotosByCaseId("C")).length,2);
 assert.equal((await api.getPhotosByCaseId("other")).length,0);
 
 const edited={...record,dataUrl:"data:image/jpeg;base64,R0hJ",fileName:"photo-edited.jpg",

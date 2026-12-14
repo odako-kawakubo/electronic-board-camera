@@ -84,6 +84,12 @@ jobs:
       - name: Blob storage inventory and low-capacity guidance checks
         run: node tests/storage-diagnostics.mjs
 
+      - name: Capture Blob and failure recovery checks
+        run: node tests/camera-capture.mjs
+
+      - name: Board preview and saved photo layout equivalence checks
+        run: node tests/board-render-consistency.mjs
+
       - name: IndexedDB Blob atomic save and rollback checks
         run: node tests/photo-blob-store.mjs
 

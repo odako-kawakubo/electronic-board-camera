@@ -139,6 +139,19 @@ assert.equal(record.completedRevision,1);
 assert.equal(record.originalRevision,1);
 assert.equal((await api.getPhotoBlob("p","completed")).size,3);
 assert.equal((await api.getPhotoBlob("p","original")).size,3);
+vm.runInNewContext(readFileSync(new URL("../js/photo-record.js",import.meta.url),"utf8"),sandbox);
+const native=sandbox.window.PhotoRecord.create({
+  caseSession:{id:"C",dateCode:"261214",branch:1,deviceName:"test",folderName:"test"},
+  completedBlob:new Blob(["complete"],{type:"image/jpeg"}),
+  originalBlob:new Blob(["original"],{type:"image/jpeg"}),
+  fileName:"native.jpg"
+});
+assert.equal(native.originalRequired,true,"元画像Blobを送信必須として扱う");
+assert.equal((await api.savePhoto(native)).ok,true);
+assert.equal((await api.getPhotoBlob(native.id,"completed")).size,8);
+assert.equal((await api.getPhotoBlob(native.id,"original")).size,8);
+assert.equal((await api.getPhoto(native.id)).dataUrl,undefined,"Base64を永続化しない");
+
 const inventory = await api.inspectBlobInventory();
 assert.equal(inventory.length,2);
 assert.equal(inventory.filter(entry=>entry.caseId==="C").reduce((sum,entry)=>sum+entry.bytes,0),6);

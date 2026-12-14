@@ -163,11 +163,11 @@ const capturedPhotos = [];
     publish({ type: "selection-many", photoIds: targets.map(p => p.id), persisted: false });
     return { ok: true, count: targets.length };
   }
-  async function deleteMany(photos) {
+  async function deleteMany(photos, { allowLegacyCaseCleanup = false } = {}) {
     const failed = [], deletedIds = new Set();
     for (const photo of Array.from(photos || []).filter(Boolean)) {
       try {
-        if (photo.legacyStorage) throw new Error("旧形式の写真は今回の更新では削除できません");
+        if (photo.legacyStorage && !allowLegacyCaseCleanup) throw new Error("旧形式の写真は案件整理からのみ削除できます");
         await PhotoStore.deletePhoto(photo.id);
         revoke(photo.id);
         deletedIds.add(photo.id);

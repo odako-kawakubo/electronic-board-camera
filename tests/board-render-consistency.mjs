@@ -46,4 +46,33 @@ assert.ok(small.transforms[1][1] < 1);
 assert.ok(large.transforms[1][1] > 1);
 assert.ok(normal.text.filter(row=>row[0]&&data.address.includes(row[0])).length>=2,
   "長い住所は同一位置で複数行になる");
+// 編集欄の完了操作は縮小CSSを解除した後にCanvasを再計測する。
+const finishStart=source.indexOf("    function finishSingleBoardEditField()");
+const finishEnd=source.indexOf("    function selectBoardEditField(",finishStart);
+assert.ok(finishStart>=0 && finishEnd>finishStart);
+const classes=new Set(["board-edit-single-field"]);
+let redrawCount=0,blurCount=0;
+const panel={
+  dataset:{editingField:"address"},
+  contains:()=>true,
+  removeAttribute(key){if(key==="data-editing-field")delete this.dataset.editingField;},
+  querySelectorAll:()=>[{classList:{remove(){}}}]
+};
+const finishContext={
+  boardEditOverlay:{classList:{
+    contains:value=>classes.has(value),
+    remove:value=>classes.delete(value)
+  }},
+  document:{activeElement:{blur(){blurCount++;}}},
+  boardEditFormPanel:panel,
+  boardEditFieldDoneButton:{hidden:false},
+  scheduleBoardEditCanvasRender(){redrawCount++;},
+  requestAnimationFrame:callback=>{callback();}
+};
+vm.runInNewContext(source.slice(finishStart,finishEnd)+";globalThis.finish=finishSingleBoardEditField;",finishContext);
+finishContext.finish();
+assert.equal(classes.has("board-edit-single-field"),false);
+assert.equal(finishContext.boardEditFieldDoneButton.hidden,true);
+assert.equal(blurCount,1);
+assert.ok(redrawCount>=1,"縮小状態解除後に右プレビューを再描画する");
 console.log("Board normalized Canvas coordinates and stable text wrap PASS");

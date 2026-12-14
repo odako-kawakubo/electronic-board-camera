@@ -22,7 +22,7 @@
     const createdAt = options.createdAt instanceof Date
       ? options.createdAt.toISOString()
       : String(options.createdAt || new Date().toISOString());
-    const hasOriginal = Boolean(options.baseDataUrl);
+    const hasOriginal = options.originalBlob instanceof Blob || Boolean(options.baseDataUrl);
 
     const photo = {
       id: options.id || `photo_${Date.now()}_${Math.random().toString(36).slice(2)}`,
@@ -70,6 +70,10 @@
       isSection: Boolean(options.isSection),
       createdAt
     };
+
+    // カメラ撮影はBlobを直接渡す。既存の写真取り込みはDataURLのまま利用可能。
+    if (options.completedBlob instanceof Blob) photo.completedBlob = options.completedBlob;
+    if (options.originalBlob instanceof Blob) photo.originalBlob = options.originalBlob;
 
     // 既存写真への看板添付だけが従来から持つ既存プロパティ。
     if (options.source) photo.source = String(options.source);

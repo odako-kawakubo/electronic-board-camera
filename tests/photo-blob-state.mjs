@@ -9,10 +9,10 @@ const meta = new Map([
 const bytes = new Map([["a",new Blob(["a"])],["b",new Blob(["b"])]]);
 const fetched = [];
 const revoked = [];
-let failSave = false, serial = 0, active = "A";
+let failSave = false, failReadOnce = false, serial = 0, active = "A";
 const PhotoStore = {
   getAllPhotos: async()=>[...meta.values()].map(x=>({...x})),
-  getPhoto: async(id)=>meta.has(id)?{...meta.get(id)}:null,
+  getPhoto: async(id)=>{if(failReadOnce){failReadOnce=false;throw Error("UI read failed");}return meta.has(id)?{...meta.get(id)}:null;},
   getPhotoBlob: async(id,variant)=>{ fetched.push(id+":"+variant); return bytes.get(id)||null; },
   savePhoto: async(photo)=>{
     if(failSave){failSave=false;return {ok:false,errorMessage:"quota"};}
@@ -49,6 +49,12 @@ await state.loadCaseImages("B");
 assert.equal(state.items[0].dataUrl,undefined);
 assert.match(state.items[1].dataUrl,/^blob:mock/);
 assert.ok(revoked.includes("blob:mock-1"),"案件切り替え時にObjectURLを解放");
+failReadOnce=true;
+const fresh=await state.addNew({id:"new",caseId:"B",fileName:"new.jpg",createdAt:"2026-12-14"});
+assert.equal(fresh.ok,true,"IndexedDB保存済みなら画面読込エラーでも保存成功");
+assert.equal(fresh.uiPending,true,"表示復旧中であることを知らせる");
+assert.equal(meta.has("new"),true,"保存データは残る");
+assert.ok(state.items.some(p=>p.id==="new"),"再読み込みで写真を復元");
 const before=state.items[1].fileName;
 failSave=true;
 const failed=await state.update(state.items[1],draft=>{

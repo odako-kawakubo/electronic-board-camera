@@ -72,17 +72,35 @@ const capturedPhotos = [];
     return capturedPhotos;
   }
   async function addNew(photo) {
+    // PhotoStoreで原子的保存と読み戻しが完了して初めて保存成功扱いにする。
     const result = await PhotoStore.savePhoto(photo);
     if (!result?.ok) return result;
-    const stored = await PhotoStore.getPhoto(photo.id);
-    stored.selected = false;
-    capturedPhotos.push(stored);
-    if (loadedCaseId === String(stored.caseId || "")) {
-      const blob = await PhotoStore.getPhotoBlob(stored.id, "completed");
-      if (blob) { const url = URL.createObjectURL(blob); localUrls.set(stored.id, url); stored.dataUrl = url; }
+    try {
+      const stored = await PhotoStore.getPhoto(photo.id);
+      if (!stored) throw new Error("保存後の一覧用メタ情報が見つかりません");
+      stored.selected = false;
+      const existingIndex = capturedPhotos.findIndex(item => item.id === stored.id);
+      if (existingIndex >= 0) capturedPhotos.splice(existingIndex, 1, stored);
+      else capturedPhotos.push(stored);
+      if (loadedCaseId === String(stored.caseId || "")) {
+        const blob = await PhotoStore.getPhotoBlob(stored.id, "completed");
+        if (blob) {
+          revoke(stored.id);
+          const url = URL.createObjectURL(blob);
+          localUrls.set(stored.id, url);
+          stored.dataUrl = url;
+        }
+      }
+      publish({ type: "add", photoId: photo.id, persisted: true });
+      return result;
+    } catch (error) {
+      // IndexedDBの確定をUI例外で取り消したと誤報しない。
+      console.warn("写真保存は成功したが画面への反映に失敗しました", error);
+      try { await reload(); } catch (reloadError) {
+        console.warn("写真一覧の復元に失敗しました", reloadError);
+      }
+      return { ...result, uiPending: true };
     }
-    publish({ type: "add", photoId: photo.id, persisted: true });
-    return result;
   }
   function updateVisibleRecord(photo, saved) {
     const selected = photo.selected;

@@ -39,6 +39,7 @@ const sandbox={
   confirmBoardInfoBeforeCapture:async()=>true,
   getCurrentPhotoType:()=>({value:"before",label:"施工前",code:"1"}),
   getCurrentBoardData:()=>boardData,
+  CaseSession:{getCurrentSession:()=>({id:"CASE",kind:"temporary",dateCode:"261214",branch:1})},
   isDateManuallyEdited:true,
   document:{
     fonts:{ready:Promise.resolve()},
@@ -86,6 +87,7 @@ assert.equal(saveCount,2,"失敗後に同じ写真を再保存できる");
 assert.equal(previewCount,2,"保存失敗時も撮影確認画像を保持する");
 assert.equal(noticeCount,1);
 assert.equal(saved[0],saved[1],"再試行で同じ写真IDとBlobを使用");
+assert.equal(saved[0].caseSession.id,"CASE","撮影時の案件を固定する");
 assert.ok(saved[0].completedBlob instanceof Blob);
 assert.ok(saved[0].originalBlob instanceof Blob);
 assert.equal(saved[0].dataUrl,undefined);

@@ -624,6 +624,9 @@
       boardEditFormPanel.removeAttribute("data-editing-field");
       boardEditFormPanel.querySelectorAll(".board-edit-hidden-group").forEach(group => group.classList.remove("board-edit-hidden-group"));
       boardEditFieldDoneButton.hidden = true;
+      // CSSの縮小モード解除後の幅を使って再描画する。
+      scheduleBoardEditCanvasRender();
+      requestAnimationFrame(() => scheduleBoardEditCanvasRender());
     }
 
     function selectBoardEditField(field) {
@@ -790,6 +793,7 @@
         });
       });
       window.addEventListener("resize", scheduleBoardEditCanvasRender);
+      window.visualViewport?.addEventListener("resize", scheduleBoardEditCanvasRender);
     }
 
     function adjustSelectedBoardEditTextSize(delta) {
@@ -1528,7 +1532,18 @@
     /**
      * 写真へ焼き込む電子看板をCanvasで描く最重要関数。画面表示と同じ二重枠・文字配置を再現する。
      */
+    // 字間・余白・罫線も基準390x242で計算し、表示先への拡大縮小だけ変える。
     function drawBoardOnCanvas(ctx, x, y, w, h, sourceData = null) {
+      if (w <= 0 || h <= 0) return;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(w / 390, h / 242);
+      try { drawBoardAtReferenceSize(ctx, sourceData); }
+      finally { ctx.restore(); }
+    }
+
+    function drawBoardAtReferenceSize(ctx, sourceData) {
+      let x = 0, y = 0, w = 390, h = 242;
       const source = sourceData || getCurrentBoardData();
       const activeBoardMode = source.boardMode === "sampling" ? "sampling" : "survey";
       const activeTextSizes = source.fieldTextSize || boardFieldTextSize;

@@ -417,86 +417,71 @@
           await document.fonts.ready;
         }
 
+        // シャッター時点の1フレームと看板内容を固定。保存画像だけ別フレームにならない。
+        const boardData = getCurrentBoardData();
         const baseCanvas = await captureBaseImage();
-        const baseDataUrl = baseCanvas.toDataURL("image/jpeg", 0.82);
-
-        let canvas = await captureCompositedImage();
-
-        // 白フラッシュで撮影感を出す
+        const compositeCanvas = await captureCompositedImage({ baseCanvas, boardData });
         runCameraFlash();
+        // DataURLを経由させずJPEG Blobへ変換し、iOSの撮影時メモリ負荷を抑える。
+        const [originalBlob, completedBlob] = await Promise.all([
+          canvasToJpegBlob(baseCanvas), canvasToJpegBlob(compositeCanvas)
+        ]);
+        baseCanvas.width = baseCanvas.height = 0;
+        compositeCanvas.width = compositeCanvas.height = 0;
+        const previewUrl = URL.createObjectURL(completedBlob);
 
-        /*
-         * iPhone/iPad向けに少し軽量化
-         * 0.95だと重くなりやすいので 0.82
-         *
-         * v49a:
-         * HTML看板をforeignObject経由でCanvas合成すると、
-         * iOS/Safari系でCanvasがtainted扱いになり、toDataURL時に
-         * SecurityErrorで保存できないことがある。
-         * その場合は旧Canvas看板描画へ自動フォールバックして保存を優先する。
-         */
-        let dataUrl;
         try {
-          dataUrl = canvas.toDataURL("image/jpeg", 0.82);
-        } catch (error) {
-          console.warn("HTML看板合成後の画像化に失敗したため、旧Canvas看板描画で再撮影します", error);
-          canvas = await captureCompositedImage({ forceLegacyBoard: true });
-          dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+          const photoType = lockedPhotoType;
+          const sampleParts = parseSampleAndPoint(sampleNoInput.value);
+          const photo = PhotoRecord.create({
+            completedBlob, originalBlob,
+            fileName: generatePhotoFileName(sampleParts.sampleNo, sampleParts.pointNo, photoType.code),
+            status: photoType.value,
+            statusLabel: photoType.label,
+            statusCode: photoType.code,
+            sampleNo: sampleParts.sampleNo,
+            pointNo: sampleParts.pointNo,
+            roomNo: roomNoInput.value.trim(),
+            subjectName: getCurrentSubjectName(),
+            isSection: photoType.value === SECTION_PHOTO_TYPE.value
+          });
+
+          // 保存が失敗しても撮影済みBlobは保持し、同じ写真IDで再試行する。
+          while (await showCaptureReview(previewUrl)) {
+            const saveResult = await PhotoState.addNew(photo);
+            if (!saveResult?.ok) {
+              const name = saveResult?.errorName || "保存エラー";
+              const detail = saveResult?.errorMessage || "端末保存が完了しませんでした";
+              console.warn("写真保存未完了", { name, detail, photoId: photo.id });
+              await AppDialog.notice({
+                title: "写真を端末へ保存できません",
+                message: `${name}: ${detail}\n写真は確認画面に保持しています。もう一度「OK」を押すと同じ写真を保存し直します。\n「撮り直し」を押すと未保存の写真を破棄します。`
+              });
+              continue;
+            }
+
+            // 画面更新の失敗と写真保存の失敗を区別する。
+            try {
+              previewIndex = capturedPhotos.length - 1;
+              updatePhotoCount();
+            } catch (uiError) {
+              console.warn("写真保存後の画面更新に失敗しました", uiError);
+            }
+            saveBoardForm();
+            if (boardMode === "sampling") saveSamplingNameHistoryForCurrentCase(roomNoInput.value);
+            showCapturedStill(previewUrl);
+            await delay(250);
+            hideCapturedStill();
+            if (navigator.vibrate) navigator.vibrate(50);
+            showToast(saveResult.uiPending ? "保存済み（表示更新中）" : "撮影しました");
+            break;
+          }
+        } finally {
+          // 表示要素のsrcを先に解放し、その後で一時ObjectURLを破棄する。
+          captureReviewImage?.removeAttribute("src");
+          captureFreezeImage?.removeAttribute("src");
+          URL.revokeObjectURL(previewUrl);
         }
-
-        // 実際に保存する合成後画像を確認してから保存する
-        const accepted = await showCaptureReview(dataUrl);
-        if (!accepted) {
-          showToast("撮り直しできます");
-          return;
-        }
-        showCapturedStill(dataUrl);
-        await delay(650);
-        hideCapturedStill();
-
-        saveBoardForm();
-        if (boardMode === "sampling") saveSamplingNameHistoryForCurrentCase(roomNoInput.value);
-
-        const photoType = lockedPhotoType;
-        const sampleParts = parseSampleAndPoint(sampleNoInput.value);
-        const sampleNo = sampleParts.sampleNo;
-        const pointNo = sampleParts.pointNo;
-        const fileName = generatePhotoFileName(sampleNo, pointNo, photoType.code);
-        const photo = PhotoRecord.create({
-          dataUrl,
-          baseDataUrl,
-          fileName,
-          status: photoType.value,
-          statusLabel: photoType.label,
-          statusCode: photoType.code,
-          sampleNo,
-          pointNo,
-          roomNo: roomNoInput.value.trim(),
-          subjectName: getCurrentSubjectName(),
-          isSection: photoType.value === SECTION_PHOTO_TYPE.value
-        });
-
-        // transaction完了だけでなく、保存直後のread-backまで確認してから一覧へ反映する。
-        const saveResult = await PhotoState.addNew(photo);
-        if (!saveResult || !saveResult.ok) {
-          const sizeMb = saveResult && Number.isFinite(saveResult.estimatedBytes)
-            ? (saveResult.estimatedBytes / (1024 * 1024)).toFixed(1)
-            : "?";
-          const errorName = saveResult && saveResult.errorName ? saveResult.errorName : "UnknownError";
-          const errorMessage = saveResult && saveResult.errorMessage ? saveResult.errorMessage : "保存できませんでした";
-          const error = new Error(`${errorName}: ${errorMessage} / 約${sizeMb}MB`);
-          error.storageDiagnostic = true;
-          throw error;
-        }
-
-        previewIndex = capturedPhotos.length - 1;
-        updatePhotoCount();
-
-        if (navigator.vibrate) {
-          navigator.vibrate(50);
-        }
-
-        showToast("撮影しました");
       } catch (error) {
         console.error(error);
         if (error && error.storageDiagnostic) {
@@ -638,9 +623,8 @@
 
     async function drawCurrentBoardToCanvas(ctx, canvas, options = {}) {
       if (isSectionMode && !options.forceBoard) return;
-
       const rect = getBoardDrawRectForCanvas(canvas);
-      drawBoardOnCanvas(ctx, rect.x, rect.y, rect.w, rect.h);
+      drawBoardOnCanvas(ctx, rect.x, rect.y, rect.w, rect.h, options.sourceData || getCurrentBoardData());
     }
 
     /**
@@ -676,53 +660,33 @@
       });
     }
 
-    async function captureCompositedImage(options = {}) {
-      const quality = PHOTO_QUALITY_SETTINGS[photoQuality] || PHOTO_QUALITY_SETTINGS.standard;
-
-      const canvas = document.createElement("canvas");
-      canvas.width = quality.width;
-      canvas.height = quality.height;
-
-      const ctx = canvas.getContext("2d");
-
-      const videoWidth = video.videoWidth;
-      const videoHeight = video.videoHeight;
-
-      /*
-       * 保存画像は撮影エリアだけにする。
-       * 黒帯はUI用なので保存しない。
-       * previewの object-fit: cover と同じ考えで、Canvasも4:3いっぱいに描画する。
-       */
-      const videoScale = Math.max(
-        canvas.width / videoWidth,
-        canvas.height / videoHeight
-      );
-
-      const drawVideoW = videoWidth * videoScale;
-      const drawVideoH = videoHeight * videoScale;
-      const drawVideoX = (canvas.width - drawVideoW) / 2;
-      const drawVideoY = (canvas.height - drawVideoH) / 2;
-
-      ctx.drawImage(
-        video,
-        0,
-        0,
-        videoWidth,
-        videoHeight,
-        drawVideoX,
-        drawVideoY,
-        drawVideoW,
-        drawVideoH
-      );
-
-      if (!isSectionMode) {
-        await drawCurrentBoardToCanvas(ctx, canvas, options);
-      }
-
-      return canvas;
+    function canvasToJpegBlob(canvas) {
+      return new Promise((resolve, reject) => {
+        if (!canvas || !canvas.width || !canvas.height) {
+          reject(new Error("撮影画像の大きさを確認できません")); return;
+        }
+        try {
+          canvas.toBlob(blob => {
+            if (blob instanceof Blob && blob.size > 0) resolve(blob);
+            else reject(new Error("JPEG画像を生成できませんでした"));
+          }, "image/jpeg", 0.82);
+        } catch (error) { reject(error); }
+      });
     }
 
-
+    async function captureCompositedImage(options = {}) {
+      // 撮影の元画像を再利用。合成時に動画から再取得しない。
+      const baseCanvas = options.baseCanvas || await captureBaseImage();
+      const canvas = document.createElement("canvas");
+      canvas.width = baseCanvas.width;
+      canvas.height = baseCanvas.height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(baseCanvas, 0, 0);
+      if (!isSectionMode) {
+        await drawCurrentBoardToCanvas(ctx, canvas, { sourceData: options.boardData });
+      }
+      return canvas;
+    }
 
     if (captureFrame && captureFrame.dataset.torchDoubleTapBound !== "1") {
       captureFrame.dataset.torchDoubleTapBound = "1";

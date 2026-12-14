@@ -423,10 +423,10 @@
         const compositeCanvas = await captureCompositedImage({ baseCanvas, boardData });
         runCameraFlash();
         // DataURLを経由させずJPEG Blobへ変換し、iOSの撮影時メモリ負荷を抑える。
-        const [originalBlob, completedBlob] = await Promise.all([
-          canvasToJpegBlob(baseCanvas), canvasToJpegBlob(compositeCanvas)
-        ]);
+        // 2つのJPEGエンコードを同時実行せず、iPhoneのメモリピークを抑える。
+        const originalBlob = await canvasToJpegBlob(baseCanvas);
         baseCanvas.width = baseCanvas.height = 0;
+        const completedBlob = await canvasToJpegBlob(compositeCanvas);
         compositeCanvas.width = compositeCanvas.height = 0;
         const previewUrl = URL.createObjectURL(completedBlob);
 
@@ -448,7 +448,16 @@
 
           // 保存が失敗しても撮影済みBlobは保持し、同じ写真IDで再試行する。
           while (await showCaptureReview(previewUrl)) {
-            const saveResult = await PhotoState.addNew(photo);
+            let saveResult;
+            try {
+              saveResult = await PhotoState.addNew(photo);
+            } catch (unexpectedError) {
+              saveResult = {
+                ok: false,
+                errorName: unexpectedError?.name || "Error",
+                errorMessage: unexpectedError?.message || "端末保存処理で例外が発生しました"
+              };
+            }
             if (!saveResult?.ok) {
               const name = saveResult?.errorName || "保存エラー";
               const detail = saveResult?.errorMessage || "端末保存が完了しませんでした";
@@ -487,7 +496,7 @@
         if (error && error.storageDiagnostic) {
           showErrorToast(`保存失敗：${error.message}`);
         } else {
-          showErrorToast("撮影データの保存に失敗しました");
+          showErrorToast(`撮影画像の処理に失敗しました：${error?.name || "Error"} / ${error?.message || "原因不明"}`);
         }
         hideCapturedStill();
       } finally {

@@ -416,6 +416,9 @@
         if (document.fonts && document.fonts.ready) {
           await document.fonts.ready;
         }
+        // 最終的に使用するフォントと日付で画面看板を再描画してから撮影する。
+        scheduleBoardPreviewRender();
+        await new Promise(resolve => requestAnimationFrame(resolve));
 
         // シャッター時点の1フレームと看板内容を固定。保存画像だけ別フレームにならない。
         const boardData = getCurrentBoardData();

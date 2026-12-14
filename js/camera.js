@@ -419,6 +419,8 @@
 
         // シャッター時点の1フレームと看板内容を固定。保存画像だけ別フレームにならない。
         const boardData = getCurrentBoardData();
+        const caseSession = CaseSession.getCurrentSession();
+        if (!caseSession?.id) throw new Error("写真の保存先案件を確認できません");
         const baseCanvas = await captureBaseImage();
         const compositeCanvas = await captureCompositedImage({ baseCanvas, boardData });
         runCameraFlash();
@@ -434,6 +436,7 @@
           const photoType = lockedPhotoType;
           const sampleParts = parseSampleAndPoint(sampleNoInput.value);
           const photo = PhotoRecord.create({
+            caseSession,
             completedBlob, originalBlob,
             fileName: generatePhotoFileName(sampleParts.sampleNo, sampleParts.pointNo, photoType.code),
             status: photoType.value,
@@ -476,12 +479,17 @@
             } catch (uiError) {
               console.warn("写真保存後の画面更新に失敗しました", uiError);
             }
-            saveBoardForm();
-            if (boardMode === "sampling") saveSamplingNameHistoryForCurrentCase(roomNoInput.value);
+            // 写真の保存結果と、看板入力値の補助保存を混同しない。
+            try {
+              saveBoardForm();
+              if (boardMode === "sampling") saveSamplingNameHistoryForCurrentCase(roomNoInput.value);
+            } catch (auxError) {
+              console.warn("撮影済み写真の補助情報保存に失敗しました", auxError);
+            }
             showCapturedStill(previewUrl);
             await delay(250);
             hideCapturedStill();
-            if (navigator.vibrate) navigator.vibrate(50);
+            try { navigator.vibrate?.(50); } catch (_) {}
             showToast(saveResult.uiPending ? "保存済み（表示更新中）" : "撮影しました");
             break;
           }

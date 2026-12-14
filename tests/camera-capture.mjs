@@ -39,6 +39,8 @@ const sandbox={
   confirmBoardInfoBeforeCapture:async()=>true,
   getCurrentPhotoType:()=>({value:"before",label:"施工前",code:"1"}),
   getCurrentBoardData:()=>boardData,
+  scheduleBoardPreviewRender(){},
+  requestAnimationFrame:callback=>{callback();},
   CaseSession:{getCurrentSession:()=>({id:"CASE",kind:"temporary",dateCode:"261214",branch:1})},
   isDateManuallyEdited:true,
   document:{

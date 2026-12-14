@@ -99,6 +99,8 @@ const capturedPhotos = [];
       try { await reload(); } catch (reloadError) {
         console.warn("写真一覧の復元に失敗しました", reloadError);
       }
+      // UIの復元に失敗しても、永続化済み写真のOneDrive送信は再判定させる。
+      publish({ type: "add", photoId: photo.id, persisted: true, uiPending: true });
       return { ...result, uiPending: true };
     }
   }

@@ -26,6 +26,7 @@
     const boardEditModeSelect = document.getElementById("boardEditModeSelect");
     const boardEditRoomLabel = document.getElementById("boardEditRoomLabel");
     const boardEditSelectedFieldLabel = document.getElementById("boardEditSelectedFieldLabel");
+    const boardEditCurrentTextSize = document.getElementById("boardEditCurrentTextSize");
     const statusButtons = Array.from(document.querySelectorAll(".status-btn"));
     const boardEditModeBadge = document.getElementById("boardEditModeBadge");
     const editBoardModeButton = document.getElementById("editBoardModeButton");
@@ -629,11 +630,18 @@
       requestAnimationFrame(() => scheduleBoardEditCanvasRender());
     }
 
+    function updateBoardEditTextSizeDisplay() {
+      if (!boardEditCurrentTextSize) return;
+      const sizes = boardEditDraft?.fieldTextSize || boardFieldTextSize;
+      boardEditCurrentTextSize.textContent = String(sizes[boardEditSelectedField] ?? "");
+    }
+
     function selectBoardEditField(field) {
       const labels = { subject: "件名", address: "住所", room: boardEditModeSelect.value === "sampling" ? "採取箇所" : "部屋No.", sample: "試料No.", date: "日付" };
       boardEditSelectedField = field;
       document.querySelectorAll(".board-form-field[data-board-field]").forEach(el => el.classList.toggle("active", el.dataset.boardField === field));
       if (boardEditSelectedFieldLabel) boardEditSelectedFieldLabel.textContent = labels[field] || field;
+      updateBoardEditTextSizeDisplay();
     }
 
     function scheduleBoardEditCanvasRender() {
@@ -802,6 +810,7 @@
       const max = (field === "room" || field === "sample") ? 36 : (field === "date" ? 34 : 32);
       const min = field === "date" ? 14 : 12;
       boardEditDraft.fieldTextSize[field] = clamp((Number(boardEditDraft.fieldTextSize[field]) || 18) + delta, min, max);
+      updateBoardEditTextSizeDisplay();
       scheduleBoardEditCanvasRender();
       pushBoardEditHistoryDebounced();
     }
@@ -812,6 +821,7 @@
       const field = boardEditSelectedField;
       if (!(field in defaults)) return;
       boardEditDraft.fieldTextSize[field] = defaults[field];
+      updateBoardEditTextSizeDisplay();
       scheduleBoardEditCanvasRender();
       pushBoardEditHistoryDebounced();
       const label = boardEditSelectedFieldLabel ? boardEditSelectedFieldLabel.textContent : "選択項目";
@@ -849,9 +859,22 @@
       bindTap(document.getElementById("boardEditUndoButton"), undoBoardEdit);
       bindTap(document.getElementById("boardEditRedoButton"), redoBoardEdit);
       bindTap(document.getElementById("boardEditResetButton"), resetBoardEdit);
-      bindTap(document.getElementById("boardEditSizeDownButton"), () => adjustSelectedBoardEditTextSize(-1));
-      bindTap(document.getElementById("boardEditSizeUpButton"), () => adjustSelectedBoardEditTextSize(1));
-      bindTap(document.getElementById("boardEditSizeResetButton"), resetSelectedBoardEditTextSize);
+      // 文字サイズ操作中は入力欄をblurさせない。1クリックを1操作として扱い、
+      // pointerup/touchend/clickの多重発火や350msの取りこぼしを避ける。
+      const bindTextSizeControl = (id, handler) => {
+        const element = document.getElementById(id);
+        if (!element || element.dataset.tapBound === "1") return;
+        element.dataset.tapBound = "1";
+        element.addEventListener("pointerdown", (event) => event.preventDefault());
+        element.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          handler();
+        });
+      };
+      bindTextSizeControl("boardEditSizeDownButton", () => adjustSelectedBoardEditTextSize(-1));
+      bindTextSizeControl("boardEditSizeUpButton", () => adjustSelectedBoardEditTextSize(1));
+      bindTextSizeControl("boardEditSizeResetButton", resetSelectedBoardEditTextSize);
       bindTap(document.getElementById("editBoardModeButton"), toggleBoardEditModeFromForm);
       const doneButton = document.getElementById("boardEditDoneButton");
       if (doneButton) {
@@ -1136,6 +1159,7 @@
         fieldTextSize: { ...(snapshot.fieldTextSize || boardFieldTextSize) }
       };
       populateBoardEditForm(boardEditDraft);
+      updateBoardEditTextSizeDisplay();
       scheduleBoardEditCanvasRender();
       isApplyingBoardHistory = false;
     }

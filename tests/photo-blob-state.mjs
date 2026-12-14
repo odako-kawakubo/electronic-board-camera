@@ -39,6 +39,8 @@ const sandbox = {
 };
 vm.runInNewContext(readFileSync(new URL("../js/photo-state.js", import.meta.url),"utf8"),sandbox);
 const state=sandbox.window.PhotoState;
+const events=[];
+state.subscribe(event=>events.push(event));
 await state.reload();
 assert.equal(state.items.length,2,"全案件のメタ情報を持つ");
 assert.deepEqual(fetched,["a:completed"],"現在案件の画像だけBlob取得");
@@ -53,6 +55,8 @@ failReadOnce=true;
 const fresh=await state.addNew({id:"new",caseId:"B",fileName:"new.jpg",createdAt:"2026-12-14"});
 assert.equal(fresh.ok,true,"IndexedDB保存済みなら画面読込エラーでも保存成功");
 assert.equal(fresh.uiPending,true,"表示復旧中であることを知らせる");
+assert.ok(events.some(event=>event.photoId==="new" && event.persisted===true),
+  "画面復元に失敗してもOneDrive同期へ永続保存を通知する");
 assert.equal(meta.has("new"),true,"保存データは残る");
 assert.ok(state.items.some(p=>p.id==="new"),"再読み込みで写真を復元");
 const before=state.items[1].fileName;

@@ -111,6 +111,10 @@ const sizeContext = {
   scheduleBoardEditCanvasRender:()=>{drawRequests++;},
   pushBoardEditHistoryDebounced:()=>{},
   showToast:()=>{},
+  undoBoardEdit:()=>{},
+  redoBoardEdit:()=>{},
+  resetBoardEdit:()=>{},
+  toggleBoardEditModeFromForm:()=>{},
   clamp:(v,low,high)=>Math.min(Math.max(v,low),high),
   document:{
     activeElement:{blur:()=>{focusLost++;}},

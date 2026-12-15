@@ -316,7 +316,7 @@
           throw new Error(`看板修正後の写真を端末内へ保存できませんでした: ${detail}`);
         }
         previewIndex = Math.max(0, getPreviewPhotos().findIndex((item) => item.id === photo.id));
-        updatePhotoCount();
+
         showToast("看板を修正しました");
       } catch (error) {
         console.error(error);

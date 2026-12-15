@@ -19,7 +19,7 @@
     "originalPendingItemId", "completedFileName", "completedUploadStatus",
     "completedUploadedAt", "completedItemId", "completedPath", "completedPendingFileName",
     "completedPendingItemId", "originalUploadError", "completedUploadError",
-    "originalRevision",    "completedRevision", "originalVerifiedRevision", "completedVerifiedRevision"
+    "originalRevision", "completedRevision", "originalVerifiedRevision", "completedVerifiedRevision"
   ]);
   let dbInstance = null;
   function openDB() {

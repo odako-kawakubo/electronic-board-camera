@@ -2,7 +2,7 @@
  * photo-store.js - 写真情報、画像Blob、送信状態のIndexedDB正本。
  * 新規写真は画像本体をphotoBlobsへ、写真情報をphotosへ、
  * OneDrive状態をphotoSyncへ同一transactionで確定する。
- * 旧Base64行は削除/書換えせずlegacyStorageとして識別する。
+ * 未移行の旧Base64行は識別して保護する（自動削除・書換えはしない）。
  */
 (function () {
   "use strict";
@@ -104,15 +104,7 @@
     if (!photo) return null;
     const legacyStorage = photo.imageFormat !== "blob-v1";
     const result = { ...photo, ...(sync || extractSyncState(photo)), selected: false, legacyStorage };
-    if (legacyStorage) {
-      const bytes = value => {
-        const text = String(value || "");
-        const comma = text.indexOf(",");
-        return comma < 0 ? 0 : Math.ceil((text.length - comma - 1) * 0.75);
-      };
-      result.legacyBytes = bytes(photo.dataUrl) + bytes(photo.baseDataUrl);
-    }
-    delete result.dataUrl; delete result.baseDataUrl; // 旧写真は読み取り専用。画像本体をRAMへ保持しない。
+    delete result.dataUrl; delete result.baseDataUrl; // 旧形式を含め画像本体は一覧へ読み込まない。
     return result;
   }
   async function getAllFromStore(name) {

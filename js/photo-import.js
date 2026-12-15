@@ -401,7 +401,7 @@
         }
 
         previewIndex = capturedPhotos.length - 1;
-        updatePhotoCount();
+
 
         session.lastBoardData = {
           ...getCurrentBoardData(),

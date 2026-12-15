@@ -48,31 +48,15 @@
     return raw === "uploaded" || raw === "not-applicable" ? raw : "pending";
   }
 
-  function aggregatePatch(photo, patch = {}) {
-    const next = { ...photo, ...patch };
-    const originalDone = next.originalRequired === false
-      ? true
-      : persistedStatus(next, "original") === "uploaded";
-    const completedDone = persistedStatus(next, "completed") === "uploaded";
-    const allDone = originalDone && completedDone;
-    return {
-      ...patch,
-      uploadStatus: allDone ? "uploaded" : "pending",
-      uploadedAt: allDone ? (next.completedUploadedAt || next.originalUploadedAt || new Date().toISOString()) : "",
-      oneDriveItemId: next.completedItemId || next.oneDriveItemId || ""
-    };
-  }
-
   async function saveUploadPatch(photo, patch, plan = null) {
-    const merged = aggregatePatch(photo, patch);
     const expected = plan ? { variant: plan.variant, revision: plan.revision } : null;
-    const result = await PhotoState.patchSyncById(photo.id, merged, { notify: false, expected });
+    const result = await PhotoState.patchSyncById(photo.id, patch, { notify: false, expected });
     if (!result?.ok) {
       const error = new Error(result?.errorMessage || "OneDrive送信結果を端末へ保存できませんでした。");
       error.code = "UPLOAD_METADATA_SAVE_FAILED";
       throw error;
     }
-    Object.assign(photo, merged);
+    Object.assign(photo, patch);
     window.dispatchEvent(new CustomEvent("photo-upload-state-changed", {
       detail: { photoId: photo.id }
     }));

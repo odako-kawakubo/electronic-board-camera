@@ -1,7 +1,7 @@
 /*
  * pwa-controller.js - カメラPWAの起動・更新・復帰
- * しらべ同様、Worker切替が確認できない場合も1回だけ通常reloadし、
- * 再起動後の実行版と公開版で成否を判定する。
+ * Service Workerの準備・切替を確認してからreloadし、
+ * 再起動後の実行版と更新要求時の公開版で成否を判定する。
  * 写真 / IndexedDB / localStorage / Cache Storage の一括削除はしない。
  */
 (function () {
@@ -112,10 +112,12 @@
     try { await registration.update(); }
     catch (error) { updateError = error; console.warn("Worker更新要求が失敗", error); }
     if (registration.waiting) return registration.waiting;
-    // Workerが準備できなかったとしても、後段で通常reloadを一度試す。
     const worker = await waitForPreparedWorker(registration, previous);
     if (updateError && !worker && navigator.serviceWorker.controller === previous) {
       throw new Error("更新要求が失敗しました: " + (updateError.message || String(updateError)));
+    }
+    if (!worker && navigator.serviceWorker.controller === previous) {
+      throw new Error("最新版の準備が完了しませんでした。通信状態を確認して再度お試しください。");
     }
     return worker;
   }
@@ -209,15 +211,18 @@
       if (updateMessage) updateMessage.textContent = "最新版を準備しています…";
       const worker = await preparePwaUpdate();
       if (updateMessage) updateMessage.textContent = "アップデートを適用しています…";
-      const switched = await activatePreparedPwaUpdate(worker);
-      if (!switched) console.warn("Worker切替を確認できず通常reloadへ進みます。");
+      const switched = worker
+        ? await activatePreparedPwaUpdate(worker)
+        : Boolean(navigator.serviceWorker.controller && navigator.serviceWorker.controller ===
+            (await initializePwa())?.active);
+      if (!switched) throw new Error("最新版への切替を確認できませんでした。通信状態を確認して再度お試しください。");
       // 成功判定は必ず再起動後の実行版で行う。自動再試行ループは作らない。
       location.reload();
     } catch (error) {
       sessionStorage.removeItem(UPDATE_VERIFY_KEY);
       console.error("アップデート失敗", error);
       if (updateMessage) updateMessage.textContent = "アップデートできませんでした。原因：" +
-        (error?.message || String(error)) + " Safariで開き直してください。";
+        (error?.message || String(error)) + " 写真や案件データは保持されています。";
       renderUpdateActions(false);
     }
   }
@@ -228,13 +233,13 @@
     let expected;
     try { expected = normalizeVersionInfo(JSON.parse(raw)); }
     catch { expected = { version: String(raw), revision: "" }; }
+    if (sameBuild(currentVersionInfo(), expected)) return;
     const latest = await fetchLatestVersionInfo();
     const target = latest.fetchFailed ? expected : latest;
-    if (sameBuild(currentVersionInfo(), target)) return;
     if (updateMessage) updateMessage.textContent =
       "更新後も旧バージョンです。現在：" + buildLabel(currentVersionInfo()) +
       "／最新：" + buildLabel(target) +
-      "。Safariでレビュー版を直接開き直してください。写真や案件データの削除は不要です。";
+      "。Safariでこのアプリの公開URLを開き直してください。写真や案件データの削除は不要です。";
     renderUpdateActions(false);
     openUpdatePrompt();
   }

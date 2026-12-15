@@ -35,6 +35,12 @@ online=false;
 handlers.fetch({request,respondWith(promise){pending=promise;}});
 assert.equal((await pending).body,"online","offline should fall back to cached asset");
 assert.equal(networkCount,2,"online request should always attempt network");
+const noStoreRequest=new context.Request("https://example.test/review/version.json");
+noStoreRequest.cache="no-store";
+handlers.fetch({request:noStoreRequest,respondWith(promise){pending=promise;}});
+await assert.rejects(pending,/offline/,"offline no-store version checks must not use a stale cache");
+assert.equal(networkCount,3);
+
 const outside=new context.Request("https://other.test/file.js");
 const prev=pending;
 handlers.fetch({request:outside,respondWith(promise){pending=promise;}});

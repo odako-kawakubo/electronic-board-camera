@@ -76,6 +76,8 @@ async function networkFirstAppRequest(request) {
     if (response && response.ok) await cache.put(cacheKey, response.clone());
     return response;
   } catch (error) {
+    // Version checks use no-store: never report an offline cached version as the latest.
+    if (request.cache === "no-store") throw error;
     const cached = await cache.match(cacheKey);
     if (cached) return cached;
     if (request.mode === "navigate") {

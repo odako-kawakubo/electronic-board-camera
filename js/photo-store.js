@@ -19,8 +19,7 @@
     "originalPendingItemId", "completedFileName", "completedUploadStatus",
     "completedUploadedAt", "completedItemId", "completedPath", "completedPendingFileName",
     "completedPendingItemId", "originalUploadError", "completedUploadError",
-    "uploadStatus", "uploadedAt", "oneDriveItemId", "originalRevision",
-    "completedRevision", "originalVerifiedRevision", "completedVerifiedRevision"
+    "originalRevision",    "completedRevision", "originalVerifiedRevision", "completedVerifiedRevision"
   ]);
   let dbInstance = null;
   function openDB() {
@@ -78,8 +77,6 @@
       completedPendingItemId: String(photo.completedPendingItemId || ""),
       originalUploadError: String(photo.originalUploadError || ""),
       completedUploadError: String(photo.completedUploadError || ""),
-      uploadStatus: String(photo.uploadStatus || "pending"), uploadedAt: String(photo.uploadedAt || ""),
-      oneDriveItemId: String(photo.oneDriveItemId || ""),
       originalRevision: Number(photo.originalRevision || 0),
       completedRevision: Number(photo.completedRevision || 0),
       originalVerifiedRevision: Number(photo.originalVerifiedRevision || 0),

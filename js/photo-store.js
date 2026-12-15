@@ -94,6 +94,9 @@
     delete record.dataUrl; delete record.baseDataUrl;
     delete record.completedBlob; delete record.originalBlob;
     delete record.selected; delete record.legacyStorage;
+    // Old aggregate OneDrive fields may still exist in a previously saved row.
+    // Drop them from new writes; only original/completed sync fields are authoritative.
+    delete record.uploadStatus; delete record.uploadedAt; delete record.oneDriveItemId;
     for (const field of SYNC_FIELDS) delete record[field];
     return record;
   }

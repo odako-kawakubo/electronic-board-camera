@@ -304,9 +304,6 @@
           draft.completedPendingFileName = "";
           draft.completedPendingItemId = "";
           draft.completedUploadError = "";
-          draft.uploadStatus = "pending";
-          draft.uploadedAt = "";
-          draft.oneDriveItemId = "";
 
           // 元画像は1写真につき1回だけ。編集版は完成画像だけを新規送信する。
           draft.updatedAt = new Date().toISOString();

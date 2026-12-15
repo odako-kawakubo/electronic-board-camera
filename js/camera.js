@@ -475,13 +475,8 @@
               continue;
             }
 
-            // 画面更新の失敗と写真保存の失敗を区別する。
-            try {
-              previewIndex = capturedPhotos.length - 1;
-              updatePhotoCount();
-            } catch (uiError) {
-              console.warn("写真保存後の画面更新に失敗しました", uiError);
-            }
+            // 左上の枚数はPhotoStateの保存確定通知で更新される。
+            previewIndex = capturedPhotos.length - 1;
             // 写真の保存結果と、看板入力値の補助保存を混同しない。
             try {
               saveBoardForm();

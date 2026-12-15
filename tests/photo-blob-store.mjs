@@ -147,6 +147,10 @@ const native=sandbox.window.PhotoRecord.create({
   fileName:"native.jpg"
 });
 assert.equal(native.originalRequired,true,"元画像Blobを送信必須として扱う");
+for (const field of ["uploadStatus", "uploadedAt", "oneDriveItemId"]) {
+  assert.equal(Object.hasOwn(native,field),false,field+" must not be initialized in new records");
+}
+
 assert.equal((await api.savePhoto(native)).ok,true);
 assert.equal((await api.getPhotoBlob(native.id,"completed")).size,8);
 assert.equal((await api.getPhotoBlob(native.id,"original")).size,8);
@@ -159,13 +163,25 @@ assert.ok(inventory.every(entry=>entry.validBlob));
 assert.equal((await api.getPhotosByCaseId("C")).length,2);
 assert.equal((await api.getPhotosByCaseId("other")).length,0);
 
-const edited={...record,dataUrl:"data:image/jpeg;base64,R0hJ",fileName:"photo-edited.jpg",
+// Prior releases may have written the aggregate fields to the existing sync row.
+fake.stores.get("photoSync").rows.set("p", {
+  ...fake.stores.get("photoSync").rows.get("p"),
+  uploadStatus:"uploaded", uploadedAt:"2026-01-01", oneDriveItemId:"old-item"
+});
+const edited={...record,uploadStatus:"uploaded",uploadedAt:"2026-01-01",oneDriveItemId:"old-item",dataUrl:"data:image/jpeg;base64,R0hJ",fileName:"photo-edited.jpg",
   completedUploadStatus:"pending",completedUploadedAt:"",completedItemId:""};
 assert.equal((await api.savePhoto(edited)).ok,true);
 const version2=await api.getPhoto("p");
 assert.equal(version2.completedRevision,2);
 assert.equal(version2.originalRevision,1,"編集時に元画像を変更しない");
 assert.equal(version2.fileName,"photo-edited.jpg");
+for (const field of ["uploadStatus", "uploadedAt", "oneDriveItemId"]) {
+  assert.equal(Object.hasOwn(fake.stores.get("photos").rows.get("p"),field),false,
+    "obsolete "+field+" must not leak back into photo metadata");
+  assert.equal(Object.hasOwn(fake.stores.get("photoSync").rows.get("p"),field),false,
+    "obsolete "+field+" must be dropped on sync rewrite");
+}
+
 const blocked=await api.patchSyncState("p",{completedUploadStatus:"uploaded"},{variant:"completed",revision:1});
 assert.equal(blocked.ok,false,"古い版の送信結果を拒否");
 assert.equal((await api.getPhoto("p")).completedUploadStatus,"pending");

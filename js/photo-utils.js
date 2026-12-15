@@ -18,6 +18,14 @@
       updateSelectAllButton();
     }
 
+    // IndexedDBの写真一覧を保持するPhotoStateから、枚数表示を一元的に更新する。
+    // 案件整理を含むすべての削除経路からdeleteが通知される。
+    PhotoState.subscribe((change) => {
+      if (["add", "delete", "reload", "selection", "selection-many"].includes(change?.type)) {
+        updatePhotoCount();
+      }
+    });
+
     function getStatusLabel(value) {
       if (value === SECTION_PHOTO_TYPE.value) return SECTION_PHOTO_TYPE.label;
       const found = STATUS_LIST.find(item => item.value === value);
@@ -149,7 +157,6 @@
           previewIndex = capturedPhotos.length - 1;
         }
 
-        updatePhotoCount();
       } catch (error) {
         console.error(error);
         showToast("端末内保存の読込に失敗しました");

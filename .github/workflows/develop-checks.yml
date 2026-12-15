@@ -81,6 +81,9 @@ jobs:
       - name: Case cleanup behavior checks
         run: node tests/case-cleanup.mjs
 
+      - name: Photo count refresh after case cleanup and photo changes
+        run: node tests/photo-count-state.mjs
+
       - name: Blob storage inventory and low-capacity guidance checks
         run: node tests/storage-diagnostics.mjs
 

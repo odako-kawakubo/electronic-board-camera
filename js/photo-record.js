@@ -63,10 +63,6 @@
       originalUploadError: "",
       completedUploadError: "",
 
-      // 旧参照との互換用。completedを代表値として維持する。
-      uploadStatus: "pending",
-      uploadedAt: "",
-      oneDriveItemId: "",
       isSection: Boolean(options.isSection),
       createdAt
     };

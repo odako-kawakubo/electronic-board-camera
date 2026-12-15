@@ -104,15 +104,23 @@ for (const kind of ["waiting", "already", "stalled", "no-worker"]) {
   const s = scenario(kind);
   try {
     await s.ctx.window.applyAppUpdate();
-    assert.equal(s.reloads, 1, kind + " should reload exactly once, including SW transition timeout");
-    assert.ok(s.store.has("boardCameraExpectedRevisionAfterReload"));
-    assert.doesNotMatch(s.updateMessage.textContent, /通信状態を確認して/);
-    // reload後に旧ビルドなら成功と表示しない。無限再試行も行わない。
-    s.runOnLoad();
-    await new Promise(resolve => setTimeout(resolve, 3));
-    assert.match(s.updateMessage.textContent, /更新後も旧バージョン/);
-    assert.equal(s.store.size, 0, "pending verification cleared on next startup");
-    assert.equal(s.reloads, 1, "verification never enters reload loop");
+    if (kind === "waiting" || kind === "already") {
+      assert.equal(s.reloads, 1, kind + " should reload only after worker activation");
+      assert.ok(s.store.has("boardCameraExpectedRevisionAfterReload"));
+      // Reload simulation keeps the previous JS build: verification must report failure.
+      s.runOnLoad();
+      await new Promise(resolve => setTimeout(resolve, 3));
+      assert.match(s.updateMessage.textContent, /更新後も旧バージョン/);
+      assert.doesNotMatch(s.updateMessage.textContent, /レビュー版を直接/);
+      assert.equal(s.store.size, 0, "pending verification cleared on next startup");
+    } else {
+      assert.equal(s.reloads, 0, kind + " must not reload with an unconfirmed worker");
+      assert.equal(s.store.size, 0, "failed update must clear pending verification");
+      assert.match(s.updateMessage.textContent, /アップデートできませんでした/);
+      assert.match(s.updateMessage.textContent, /通信状態を確認して/);
+    }
+    assert.equal(s.reloads, kind === "waiting" || kind === "already" ? 1 : 0,
+      "verification must not enter a reload loop");
     console.log("PASS", kind);
   } finally { s.cleanup(); }
 }

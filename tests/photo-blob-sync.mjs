@@ -67,6 +67,9 @@ assert.equal(first.uploaded,2);
 assert.equal(uploadCount,2);
 assert.equal(state.originalUploadStatus,"uploaded");
 assert.equal(state.completedUploadStatus,"uploaded");
+for (const field of ["uploadStatus", "uploadedAt", "oneDriveItemId"]) {
+  assert.equal(Object.hasOwn(state, field), false, field+" should not be written by OneDrive sync");
+}
 assert.equal(state.originalVerifiedRevision,1);
 assert.equal(state.completedVerifiedRevision,1);
 assert.equal(released,1);

@@ -711,7 +711,6 @@
       const nextSelected = !Boolean(photo.selected);
       PhotoState.setSelected(photo, nextSelected);
 
-      updatePhotoCount();
       renderPreview();
 
       if (options.keepListMode) {
@@ -730,7 +729,6 @@
       const nextSelected = !allSelected;
       PhotoState.setManySelected(photos, nextSelected);
 
-      updatePhotoCount();
       renderPreview();
       showToast(nextSelected ? "表示中の写真を全選択しました" : "表示中の写真を全解除しました");
     }
@@ -790,7 +788,6 @@
         renderPreview();
       }
 
-      updatePhotoCount();
       if (deleteResult.ok) showToast("削除しました");
     }
 

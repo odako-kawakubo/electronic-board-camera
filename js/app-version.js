@@ -3,6 +3,6 @@
  * 公開最新版は version.json、実行中判定はこの値を使う。
  */
 window.AppVersion = Object.freeze({
-  version: "68.2.2",
+  version: "68.2.3",
   revision: ""
 });

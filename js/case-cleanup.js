@@ -201,7 +201,6 @@
     if (!ids.length) return;
     const targets = latest.filter(item => ids.includes(item.id));
     const count = targets.reduce((n, item) => n + item.photos.length, 0);
-    const legacyCount = targets.reduce((n, item) => n + item.legacyCount, 0);
     const ok = await AppDialog.confirm({
       title: "端末内の過去案件を整理",
       message: "選択した" + ids.length + "案件・写真" + count + "枚を、この端末から削除します。\n" +

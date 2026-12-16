@@ -36,7 +36,7 @@
         if (!db.objectStoreNames.contains(PHOTO_SYNC_STORE_NAME)) db.createObjectStore(PHOTO_SYNC_STORE_NAME, { keyPath: "id" });
         if (!db.objectStoreNames.contains(BLOB_STORE_NAME)) db.createObjectStore(BLOB_STORE_NAME, { keyPath: "key" });
         if (!db.objectStoreNames.contains(IMPORT_SESSION_STORE_NAME)) db.createObjectStore(IMPORT_SESSION_STORE_NAME, { keyPath: "id" });
-        // アップグレード時に旧写真を消したり変換したりしない。
+        // 既存レコードとBlobはスキーマ更新時に変更しない。
       };
       request.onsuccess = () => {
         dbInstance = request.result;
@@ -93,7 +93,7 @@
     const record = { ...photo, imageFormat: "blob-v1" };
     delete record.dataUrl; delete record.baseDataUrl;
     delete record.completedBlob; delete record.originalBlob;
-    delete record.selected; delete record.legacyStorage;
+    delete record.selected;
     // Old aggregate OneDrive fields may still exist in a previously saved row.
     // Drop them from new writes; only original/completed sync fields are authoritative.
     delete record.uploadStatus; delete record.uploadedAt; delete record.oneDriveItemId;
@@ -102,9 +102,8 @@
   }
   function merge(photo, sync) {
     if (!photo) return null;
-    const legacyStorage = photo.imageFormat !== "blob-v1";
-    const result = { ...photo, ...(sync || extractSyncState(photo)), selected: false, legacyStorage };
-    delete result.dataUrl; delete result.baseDataUrl; // 旧形式を含め画像本体は一覧へ読み込まない。
+    const result = { ...photo, ...(sync || extractSyncState(photo)), selected: false };
+    delete result.dataUrl; delete result.baseDataUrl; // Image bodies stay in photoBlobs, not the in-memory list.
     return result;
   }
   async function getAllFromStore(name) {
@@ -214,12 +213,10 @@
         const request = pStore.get(photo.id);
         request.onsuccess = () => {
           const previous = request.result;
-          if (previous && previous.imageFormat !== "blob-v1") {
-            tx.abort(); reject(new Error("旧形式の写真は自動変更できません。データは保持しました。")); return;
-          }
           if (!previous && !(completedBlob instanceof Blob)) {
             tx.abort(); reject(new Error("完成画像がありません")); return;
           }
+          const writePhoto = () => {
           const currentReq = sStore.get(photo.id);
           currentReq.onsuccess = () => {
             const prior = currentReq.result || {};
@@ -243,6 +240,17 @@
             sStore.put(state);
           };
           currentReq.onerror = () => reject(currentReq.error);
+          };
+          if (!previous) { writePhoto(); return; }
+          // Validate existing Blob before any rewrite; an incomplete record must not be silently replaced.
+          const blobRequest = bStore.get(blobKey(photo.id, "completed"));
+          blobRequest.onsuccess = () => {
+            if (!(blobRequest.result?.blob instanceof Blob)) {
+              tx.abort(); reject(new Error("保存済みの完成画像がありません。上書きを中止しました。")); return;
+            }
+            writePhoto();
+          };
+          blobRequest.onerror = () => reject(blobRequest.error);
         };
         request.onerror = () => reject(request.error);
         tx.oncomplete = () => resolve();
@@ -251,7 +259,7 @@
       });
       const saved = await getPhoto(photo.id);
       const completed = await getPhotoBlobEntry(photo.id, "completed");
-      if (!saved || saved.legacyStorage || !(completed?.blob instanceof Blob))
+      if (!saved || !(completed?.blob instanceof Blob))
         throw new Error("保存直後の読み返しで完成画像がありません");
       if (originalBlob && !(await getPhotoBlob(photo.id, "original")))
         throw new Error("保存直後の読み返しで元画像がありません");

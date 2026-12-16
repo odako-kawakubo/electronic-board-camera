@@ -199,15 +199,15 @@ assert.equal((await api.patchSyncState("p",{
 assert.equal(await api.releaseOriginalIfUploaded("p"),true);
 assert.equal(await api.getPhotoBlob("p","original"),null);
 assert.equal((await api.getPhotoBlob("p","completed")).size,3);
-fake.stores.get("photos").rows.set("legacy",{
-  id:"legacy",caseId:"OLD",dataUrl:"data:image/jpeg;base64,AAAA",fileName:"legacy.jpg"
+fake.stores.get("photos").rows.set("damaged",{
+  id:"damaged",caseId:"DAMAGED",fileName:"damaged.jpg",imageFormat:"blob-v1"
 });
-const legacy=await api.getPhoto("legacy");
-assert.equal(legacy.legacyStorage,true);
-assert.equal(legacy.dataUrl,undefined);
-assert.equal((await api.savePhoto({...legacy,fileName:"do-not-change.jpg"})).ok,false);
-assert.equal(fake.stores.get("photos").rows.get("legacy").fileName,"legacy.jpg");
+const damaged=await api.getPhoto("damaged");
+assert.equal(damaged.dataUrl,undefined);
+assert.equal((await api.savePhoto({...damaged,fileName:"do-not-change.jpg"})).ok,false,
+  "a record with a missing completed Blob must not be overwritten");
+assert.equal(fake.stores.get("photos").rows.get("damaged").fileName,"damaged.jpg");
 await api.deletePhoto("p");
 assert.equal(await api.getPhoto("p"),null);
 assert.equal(await api.getPhotoBlob("p","completed"),null);
-console.log("IndexedDB Blob atomic save/rollback, revision guard, legacy preservation PASS");
+console.log("IndexedDB Blob atomic save/rollback, revision guard, missing-Blob overwrite protection PASS");

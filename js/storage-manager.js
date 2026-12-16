@@ -66,8 +66,8 @@
         const [allPhotos, blobs] = await Promise.all([
           PhotoStore.getAllPhotos(), PhotoStore.inspectBlobInventory()
         ]);
-        // Blob専用の容量情報。旧形式は破棄・変換せず今回の集計対象外とする。
-        const photos = allPhotos.filter(photo => !photo.legacyStorage);
+        // All saved photos use Blob storage; include every record in integrity checks.
+        const photos = allPhotos;
         const known = new Map(photos.map(photo => [String(photo.id), photo]));
         const blobMap = new Map(blobs.map(row => [row.key, row]));
         let completedBytes = 0, originalBytes = 0, orphanBlobBytes = 0;

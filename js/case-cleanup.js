@@ -62,7 +62,7 @@
     }
     for (const photo of photos) {
       const id = String(photo.caseId || "");
-      if (!id || id.startsWith("TUTORIAL_")) continue; // 旧写真の件名による推測削除は禁止
+      if (!id || id.startsWith("TUTORIAL_")) continue; // 案件IDのない写真は件名で推測して削除しない
       if (!grouped.has(id)) grouped.set(id, { id, session: null, photos: [] });
       grouped.get(id).photos.push(photo);
     }
@@ -81,7 +81,7 @@
         String(knownPhotos.get(row.id)?.caseId || "") !== item.id ||
         String(row.caseId || "") !== item.id
       );
-      const missingBlobs = item.photos.filter(photo => !photo.legacyStorage &&
+      const missingBlobs = item.photos.filter(photo =>
         (!blobByKey.has(String(photo.id) + ":completed") ||
          (Number(photo.originalBytes || 0) > 0 && !blobByKey.has(String(photo.id) + ":original")))
       );
@@ -89,18 +89,16 @@
       if (badBlobs.length || missingBlobs.length) blocked.push("端末内画像の保存状態に不整合あり");
       if (item.id === currentId) blocked.push("現在作業中の案件");
       if (!item.session) blocked.push("案件情報を確認できません");
-      // 旧形式は送信照合できないため、明示的な端末手動削除に限り許容する。
-      // 新形式の送信・版一致チェックは維持し、未紐付け写真は推測で削除しない。
-      const legacyCount = item.photos.filter(p => p.legacyStorage).length;
-      if (item.photos.some(p => !p.legacyStorage && (!uploaded(p) ||
+      // Only verified, revision-matched uploads can be removed from the device.
+      if (item.photos.some(p => !uploaded(p) ||
         Number(p.completedRevision || 0) !== Number(p.completedVerifiedRevision || 0) ||
         (p.originalRequired !== false &&
           Number(p.originalRevision || 0) !== Number(p.originalVerifiedRevision || 0))
-      ))) blocked.push("未送信または送信先未確認の写真あり");
+      )) blocked.push("未送信または送信先未確認の写真あり");
       if (item.photos.some(p => Boolean(PhotoOneDriveSync.getLiveState?.(p.id)))) blocked.push("送信処理中");
       const subject = item.session?.projectName || item.photos.at(-1)?.subjectName ||
         item.photos.at(-1)?.subject || "案件名未設定";
-      return { ...item, subject, lastChangedAt, bytes, legacyCount, blocked, canDelete: blocked.length === 0 };
+      return { ...item, subject, lastChangedAt, bytes, blocked, canDelete: blocked.length === 0 };
     }).sort((a, b) => (a.lastChangedAt || Number.MAX_SAFE_INTEGER) -
       (b.lastChangedAt || Number.MAX_SAFE_INTEGER) || b.bytes - a.bytes || a.id.localeCompare(b.id));
   }
@@ -131,7 +129,7 @@
         "枚 ・約" + readableBytes(item.bytes);
       const status = document.createElement("small");
       status.textContent = item.canDelete
-        ? (item.legacyCount ? "旧形式" + item.legacyCount + "枚を含む・端末から手動削除可能（送信状況は未確認）" : "端末内を整理可能")
+        ? "端末内を整理可能"
         : item.blocked.join("／");
       if (!item.canDelete) status.className = "case-cleanup-blocked";
       body.append(name, details, status);
@@ -188,7 +186,7 @@
     try {
       const entry = (await inspectCandidates()).find(item => item.id === id);
       if (!entry || !entry.canDelete) throw new Error(entry?.blocked.join("／") || "削除条件を確認できません");
-      const result = await PhotoState.deleteMany(entry.photos, { allowLegacyCaseCleanup: true });
+      const result = await PhotoState.deleteMany(entry.photos);
       if (!result.ok) throw new Error("写真" + result.failed.length + "枚を削除できませんでした。残りは保持しています");
       removeCaseMetadata(id);
     } finally {

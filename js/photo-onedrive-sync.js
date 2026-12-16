@@ -103,7 +103,6 @@
   }
 
   async function buildVariantPlan(photo, folders) {
-    if (photo.legacyStorage) return [];
     const plans = [];
     for (const variant of ["original", "completed"]) {
       if (variant === "original" && photo.originalRequired === false) continue;
@@ -296,10 +295,6 @@
       }
     };
 
-    const legacyPending = photos.some(photo => photo.legacyStorage && (
-      (photo.originalRequired !== false && photo.originalUploadStatus !== "uploaded") ||
-      photo.completedUploadStatus !== "uploaded"));
-    if (legacyPending) return { ok: false, reason: "legacy-pending", uploaded: 0 };
     let uploaded = 0;
     let failed = 0;
     for (const photo of photos) {
@@ -309,7 +304,7 @@
         if (result?.uploaded) uploaded += 1;
         else failed += 1;
       }
-      if (!photo.legacyStorage) await releaseLocalOriginalIfSafe(photo);
+      await releaseLocalOriginalIfSafe(photo);
     }
 
     return { ok: failed === 0, uploaded, failed, caseId: session.id };

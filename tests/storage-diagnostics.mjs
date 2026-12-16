@@ -8,8 +8,7 @@ for (const id of ["storageUsageText","storagePersistenceText","storageCapacityNo
 }
 let usage=250,quota=100000;
 const photos=[
-  {id:"p",caseId:"C",imageFormat:"blob-v1",completedBytes:500,originalBytes:700},
-  {id:"old",caseId:"OLD",legacyStorage:true}
+  {id:"p",caseId:"C",imageFormat:"blob-v1",completedBytes:500,originalBytes:700}
 ];
 const blobRows=[
   {key:"p:completed",id:"p",caseId:"C",variant:"completed",bytes:10,validBlob:true},

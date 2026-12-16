@@ -42,7 +42,7 @@ const capturedPhotos = [];
     const promise = (async () => {
       for (const photo of capturedPhotos) {
         if (serial !== imageSession) return;
-        if (!forCase(photo, id) || photo.legacyStorage) continue;
+        if (!forCase(photo, id)) continue;
         const blob = await PhotoStore.getPhotoBlob(photo.id, "completed");
         if (serial !== imageSession) return;
         if (blob instanceof Blob) {
@@ -163,11 +163,10 @@ const capturedPhotos = [];
     publish({ type: "selection-many", photoIds: targets.map(p => p.id), persisted: false });
     return { ok: true, count: targets.length };
   }
-  async function deleteMany(photos, { allowLegacyCaseCleanup = false } = {}) {
+  async function deleteMany(photos) {
     const failed = [], deletedIds = new Set();
     for (const photo of Array.from(photos || []).filter(Boolean)) {
       try {
-        if (photo.legacyStorage && !allowLegacyCaseCleanup) throw new Error("旧形式の写真は案件整理からのみ削除できます");
         await PhotoStore.deletePhoto(photo.id);
         revoke(photo.id);
         deletedIds.add(photo.id);

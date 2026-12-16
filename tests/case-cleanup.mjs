@@ -8,7 +8,7 @@ const sessions = {
   PENDING:{id:"PENDING",createdAt:"2026-09-01T00:00:00Z"},
   UNKNOWN:{id:"UNKNOWN",createdAt:"2026-10-01T00:00:00Z"},
   EMPTY:{id:"EMPTY",createdAt:"2026-07-01T00:00:00Z"},
-  LEGACY:{id:"LEGACY",createdAt:"2026-06-01T00:00:00Z"}
+  BROKEN:{id:"BROKEN",createdAt:"2026-06-01T00:00:00Z"}
 };
 data.set("electronic-board-camera-case-session-map-v1",JSON.stringify(sessions));
 data.set("electronic-board-camera-sampling-name-history-v2",JSON.stringify({OLD:["壁"],CURRENT:["天井"]}));
@@ -23,8 +23,8 @@ const photos = [
   {id:"2",caseId:"CURRENT",originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"verified-2"},
   {id:"3",caseId:"PENDING",originalRequired:false,completedUploadStatus:"pending"},
   {id:"4",caseId:"UNKNOWN",originalRequired:true,originalUploadStatus:"uploaded",originalItemId:"",completedUploadStatus:"uploaded",completedItemId:"4"},
-  {id:"legacy",subject:"OLD",legacyStorage:true,originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"legacy"},
-  {id:"legacy-case",caseId:"LEGACY",legacyStorage:true,originalRequired:true,originalUploadStatus:"pending",completedUploadStatus:"pending"}
+  {id:"unlinked",subject:"OLD",originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"unlinked"},
+  {id:"broken",caseId:"BROKEN",originalRequired:false,completedUploadStatus:"uploaded",completedItemId:"broken",completedRevision:1,completedVerifiedRevision:1}
 ];
 const blobRows = [
   {key:"1:completed",id:"1",caseId:"OLD",variant:"completed",bytes:3,validBlob:true},
@@ -58,9 +58,8 @@ const api=context.window.CaseCleanup;
 let list=await api.inspectCandidates();
 const by=id=>list.find(x=>x.id===id);
 assert.equal(by("OLD").canDelete,true);
-assert.equal(by("LEGACY").canDelete,true,"紐付け確定済み旧形式写真は明示的整理の候補");
-assert.equal(by("LEGACY").legacyCount,1);
-assert.equal(by("LEGACY").photos.length,1);
+assert.equal(by("BROKEN").canDelete,false,"missing completed Blob must block cleanup");
+assert.equal(by("BROKEN").photos.length,1);
 assert.equal(by("EMPTY").canDelete,true);
 for(const id of ["CURRENT","PENDING","UNKNOWN"])assert.equal(by(id).canDelete,false,id);
 assert.equal(by("OLD").photos.length,1);
@@ -76,20 +75,19 @@ assert.equal(list.find(x=>x.id==="OLD").canDelete,false,"Blob caseId mismatch mu
 blobRows[0].caseId="OLD";
 list=await api.inspectCandidates();
 assert.equal(list.find(x=>x.id==="OLD").canDelete,true);
-assert.ok(!list.some(x=>x.id==="legacy"),"caseIdのない旧写真は件名推測で削除しない");
+assert.ok(!list.some(x=>x.id==="unlinked"),"caseIdのない写真は件名推測で削除しない");
 busy=true;await assert.rejects(api.deleteOne("OLD"));busy=false;
 assert.equal(photos.length,6);
 fail=true;await assert.rejects(api.deleteOne("OLD"));fail=false;
 assert.ok(data.has("electronic-board-camera-board-form-v2:OLD"));
 assert.ok(JSON.parse(data.get("electronic-board-camera-case-session-map-v1")).OLD);
-await api.deleteOne("LEGACY");
-assert.equal(JSON.parse(data.get("electronic-board-camera-case-session-map-v1")).LEGACY,undefined);
-assert.ok(!photos.some(p=>p.id==="legacy-case"));
-assert.equal(deleteOptions.at(-1).allowLegacyCaseCleanup,true,"案件整理だけ旧形式削除を明示許可");
-assert.ok(!deleted.includes("legacy"),"紐付かない旧写真を残す");
+await assert.rejects(api.deleteOne("BROKEN"),/保存状態に不整合/);
+assert.ok(JSON.parse(data.get("electronic-board-camera-case-session-map-v1")).BROKEN);
+assert.ok(!deleted.includes("unlinked"),"紐付かない写真を残す");
 await api.deleteOne("OLD");
 assert.equal(locked,false);
-assert.deepEqual(deleted,["legacy-case","1"]);
+assert.deepEqual(deleted,["1"]);
+assert.equal(deleteOptions.at(-1),undefined,"no legacy-specific deletion options");
 assert.ok(!photos.some(p=>p.id==="1"));
 assert.ok(!JSON.parse(data.get("electronic-board-camera-case-session-map-v1")).OLD);
 assert.ok(!data.has("electronic-board-camera-board-form-v2:OLD"));
@@ -97,5 +95,5 @@ assert.ok(!JSON.parse(data.get("electronic-board-camera-sampling-name-history-v2
 assert.ok(JSON.parse(data.get("electronic-board-camera-sampling-name-history-v2")).CURRENT);
 list=await api.inspectCandidates();
 assert.ok(!list.some(x=>x.id==="OLD"));
-assert.ok(!deleted.includes("legacy"));
-console.log("Case cleanup guards, manual confirmed legacy deletion, local metadata PASS");
+assert.ok(!deleted.includes("unlinked"));
+console.log("Case cleanup guards, missing Blob protection, local metadata PASS");

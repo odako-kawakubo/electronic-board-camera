@@ -183,4 +183,35 @@ assert.equal(recovered.uploaded,1,"only previously failed first photo should be 
 assert.equal(uploadCount,beforeRecover+1,"second photo must not be resent");
 assert.equal(extraStates.get("first").completedUploadStatus,"uploaded");
 assert.equal(extraStates.get("second").completedUploadStatus,"uploaded");
-console.log("Blob OneDrive upload, interrupted first photo of batch, receipt recovery, remote byte verification, mismatch and revision guard PASS");
+// Manual retry must not touch unselected photos or count original/completed twice.
+extraStates.clear();
+const target={...base,id:"selected",createdAt:"2026-12-17T11:00:00Z",fileName:"selected.jpg",
+  originalRequired:false,originalUploadStatus:"not-applicable",completedRevision:1};
+const untouched={...base,id:"not-selected",createdAt:"2026-12-17T11:00:01Z",fileName:"not-selected.jpg",
+  originalRequired:false,originalUploadStatus:"not-applicable",completedRevision:1};
+extraStates.set(target.id,target);
+extraStates.set(untouched.id,untouched);
+const beforeSelected=uploadCount;
+const selected=await api.syncSelectedPhotos("CASE",["selected"]);
+assert.equal(selected.ok,true);
+assert.equal(selected.succeededPhotos,1);
+assert.equal(selected.failedPhotos,0);
+assert.equal(selected.details.length,1);
+assert.equal(selected.details[0].photoId,"selected");
+assert.equal(uploadCount,beforeSelected+1);
+assert.equal(extraStates.get("not-selected").completedUploadStatus,"pending");
+const noop=await api.syncSelectedPhotos("CASE",["selected"]);
+assert.equal(noop.succeededPhotos,1,"verified already-sent photo counts as success");
+assert.equal(noop.uploaded,0);
+assert.equal(uploadCount,beforeSelected+1,"manual repeat must not duplicate upload");
+failUploadBeforeSaveOnce=true;
+const failedSelected=await api.syncSelectedPhotos("CASE",["not-selected"]);
+assert.equal(failedSelected.ok,false);
+assert.equal(failedSelected.failedPhotos,1);
+assert.ok(failedSelected.details[0].error);
+const recoveredSelected=await api.syncSelectedPhotos("CASE",["not-selected"]);
+assert.equal(recoveredSelected.ok,true,"selected failed photo can recover safely");
+assert.equal(recoveredSelected.succeededPhotos,1);
+assert.equal(extraStates.get("not-selected").completedUploadStatus,"uploaded");
+
+console.log("Blob OneDrive upload, interrupted first photo, selection-scoped manual sync and revision guard PASS");

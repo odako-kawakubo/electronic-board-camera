@@ -12,6 +12,7 @@ let state={...base};
 let uploadCount=0, released=0, failReceipt=false, mutateOnUpload=false;
 let failUploadBeforeSaveOnce=false, failRemoteLookupOnce=false, simulateConflictOnce=false;
 let includePrimary=true;
+let pauseNextUpload=false, uploadGateStarted=null, uploadGateRelease=null;
 const extraStates=new Map();
 const remote=new Map();
 const PhotoStore={
@@ -52,6 +53,11 @@ const client={
   uploadDriveFile:async(folder,name,blob)=>{
     assert.ok(blob instanceof Blob);
     uploadCount++;
+    if(pauseNextUpload){
+      pauseNextUpload=false;
+      uploadGateStarted?.();
+      await new Promise(resolve=>{uploadGateRelease=resolve;});
+    }
     if(failUploadBeforeSaveOnce){failUploadBeforeSaveOnce=false;throw new Error("network lost before upload");}
     const item={driveId:"D",itemId:"item-"+uploadCount,parentId:folder.itemId,
       name,file:true,blob,webUrl:"https://example.invalid"};
@@ -214,4 +220,26 @@ assert.equal(recoveredSelected.ok,true,"selected failed photo can recover safely
 assert.equal(recoveredSelected.succeededPhotos,1);
 assert.equal(extraStates.get("not-selected").completedUploadStatus,"uploaded");
 
-console.log("Blob OneDrive upload, interrupted first photo, selection-scoped manual sync and revision guard PASS");
+// A manual retry requested while an automatic pass is active must wait for its
+// actual selected-photo result, not resolve early as "already-running".
+const delayed={...base,id:"delayed",createdAt:"2026-12-17T12:00:00Z",fileName:"delayed.jpg",
+  originalRequired:false,originalUploadStatus:"not-applicable",completedRevision:1};
+extraStates.set(delayed.id,delayed);
+pauseNextUpload=true;
+const gateStarted=new Promise(resolve=>{uploadGateStarted=resolve;});
+const beforeGate=uploadCount;
+const automatic=api.syncCaseNow("CASE");
+await gateStarted;
+let manualResolved=false;
+const manual=api.syncSelectedPhotos("CASE",["delayed"]).then(result=>{manualResolved=true;return result;});
+await Promise.resolve();
+assert.equal(manualResolved,false,"manual selected retry must wait while auto upload is pending");
+uploadGateRelease();
+await automatic;
+const manualAfterAuto=await manual;
+assert.equal(manualAfterAuto.ok,true);
+assert.equal(manualAfterAuto.succeededPhotos,1);
+assert.equal(manualAfterAuto.uploaded,0,"automatic pass already verified the selected photo");
+assert.equal(uploadCount,beforeGate+1,"manual retry must not double-upload while automatic transfer runs");
+
+console.log("Blob OneDrive upload, selection-scoped manual retry, queued concurrency and revision guard PASS");

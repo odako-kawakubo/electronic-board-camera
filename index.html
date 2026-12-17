@@ -445,83 +445,89 @@
   </div>
 
 
+  <div id="unsentPhotoOverlay" aria-label="未送信写真を再送・保存" role="dialog" aria-modal="true">
+    <div class="unsent-panel">
+      <h2>未送信写真</h2>
+      <p id="unsentPhotoCount">未送信写真を確認しています...</p>
+      <div id="unsentPhotoList" class="unsent-photo-grid"></div>
+      <div class="unsent-actions">
+        <button id="unsentPhotoSelectAll" type="button">全選択</button>
+        <button id="unsentPhotoSend" type="button">OneDriveへ再送信</button>
+        <button id="unsentPhotoSave" type="button">アルバムに保存</button>
+      </div>
+      <div id="unsentPhotoResult" role="status" aria-live="polite"></div>
+      <button id="unsentPhotoClose" class="settings-close" type="button">閉じる</button>
+    </div>
+  </div>
+
   <div id="settingsOverlay" onclick="if(event.target===this) closeSettings()">
     <div class="settings-panel">
       <h2 class="settings-title">設定</h2>
 
-      <div class="settings-section-title">🔄 アプリ更新</div>
-      <div class="settings-version-box">
-        現在：<strong id="settingsVersionText">v65.57</strong>
-      </div>
-      <button class="settings-update-button" type="button" onclick="showUpdatePrompt()">バージョン確認</button>
+      <div class="settings-section-title">🔄 バージョン</div>
+      <div class="settings-version-box">現在：<strong id="settingsVersionText">確認中...</strong></div>
+      <button class="settings-update-button" type="button" onclick="showUpdatePrompt()">更新確認</button>
 
-      <div class="settings-section-title">☁ Microsoft / OneDrive</div>
+      <div class="settings-section-title">☁ 接続・データ管理</div>
       <div class="settings-version-box">
         Microsoft：<strong id="settingsMicrosoftStateText">確認中...</strong><br>
         OneDrive：<strong id="settingsOneDriveStateText">確認中...</strong>
       </div>
       <div class="settings-inline-actions">
         <button class="settings-update-button" type="button" onclick="reconnectCloudFromSettings()">再接続</button>
-        <button class="settings-update-button" type="button" onclick="retryOneDriveUploadsFromSettings()">今すぐ再送</button>
+        <button class="settings-update-button" type="button" onclick="openUnsentPhotoRescue()">未送信再送</button>
       </div>
+      <details class="settings-collapsible">
+        <summary>端末データ管理</summary>
+        <div class="settings-version-box">
+          状態：<strong id="storagePersistenceText">確認中...</strong><br>
+          <span id="storageUsageText">使用量：確認中...</span>
+        </div>
+        <div id="storageCapacityNotice" class="settings-version-box" role="status" aria-live="polite" style="display:none">
+          <strong>端末の保存容量に注意</strong><br>
+          保存領域の推定空き容量が少なくなっています。OneDrive送信済みの過去案件を整理できます。<br>
+          <button class="settings-update-button" type="button" onclick="openCaseCleanup()">整理できる案件を確認</button>
+        </div>
+        <button class="settings-update-button" type="button" onclick="refreshStorageStatusUI()">保存状態を再確認</button>
+        <button class="settings-update-button" type="button" onclick="saveCurrentCasePhotosEmergency()">現在案件の写真をすべて保存</button>
+        <button class="settings-update-button" type="button" onclick="openCaseCleanup()">過去案件を端末から整理</button>
+      </details>
 
-      <div class="settings-section-title">💾 端末保存</div>
-      <div class="settings-version-box">
-        状態：<strong id="storagePersistenceText">確認中...</strong><br>
-        <span id="storageUsageText">使用量：確認中...</span>
-      </div>
-      <div id="storageCapacityNotice" class="settings-version-box" role="status" aria-live="polite" style="display:none">
-        <strong>端末の保存容量に注意</strong><br>
-        保存領域の推定空き容量が少なくなっています。OneDrive送信済みの過去案件を整理できます。<br>
-        <button class="settings-update-button" type="button" onclick="openCaseCleanup()">整理できる案件を確認</button>
-      </div>
-      <button class="settings-update-button" type="button" onclick="refreshStorageStatusUI()">保存状態を再確認</button>
-      <button class="settings-update-button" type="button" onclick="saveCurrentCasePhotosEmergency()">現在の案件の写真をすべて端末へ保存</button>
-      <button class="settings-update-button" type="button" onclick="openCaseCleanup()">過去案件を端末から整理</button>
-
-      <div class="settings-section-title">📱 端末</div>
-      <div class="settings-version-box">
-        端末名：<strong id="settingsDeviceNameText">-</strong>
-      </div>
-      <button class="settings-update-button" type="button" onclick="CaseSession.changeDeviceName()">端末名を変更</button>
+      <details class="settings-collapsible">
+        <summary>📱 端末設定</summary>
+        <div class="settings-version-box">端末名：<strong id="settingsDeviceNameText">-</strong></div>
+        <button class="settings-update-button" type="button" onclick="CaseSession.changeDeviceName()">端末名を変更</button>
+        <div class="settings-subtitle">撮影音</div>
+        <div class="settings-version-box">
+          <label class="settings-select-row"><span>種類</span>
+            <select id="shutterSoundSelect" onchange="setShutterSoundSetting(this.value)">
+              <option value="off">無音</option>
+              <option value="camera1">カメラ1</option>
+              <option value="camera2">カメラ2</option>
+              <option value="click">クリック</option>
+              <option value="chime">チャイム</option>
+            </select>
+          </label>
+          <label class="settings-select-row"><span>音量</span>
+            <select id="shutterVolumeSelect" onchange="setShutterVolumeSetting(this.value)">
+              <option value="small">小</option>
+              <option value="medium">中</option>
+              <option value="large">大</option>
+            </select>
+          </label>
+        </div>
+        <button class="settings-update-button" type="button" onclick="previewShutterSound()">試聴</button>
+        <div class="settings-subtitle">写真画質</div>
+        <button id="qualityStandardButton" class="quality-option" type="button" onclick="setPhotoQuality('standard')">
+          <span class="quality-dot"></span><span>標準（3024×2268）</span>
+        </button>
+        <button id="qualityHighButton" class="quality-option" type="button" onclick="setPhotoQuality('high')">
+          <span class="quality-dot"></span><span>高画質（3264×2448）</span>
+        </button>
+      </details>
 
       <div class="settings-section-title">📖 操作方法</div>
       <button class="settings-update-button" type="button" onclick="openHelp()">操作ガイドを開く</button>
-
-      <div class="settings-section-title">🔊 撮影音</div>
-      <div class="settings-version-box">
-        <label class="settings-select-row">
-          <span>撮影音</span>
-          <select id="shutterSoundSelect" onchange="setShutterSoundSetting(this.value)">
-            <option value="off">無音</option>
-            <option value="camera1">カメラ1</option>
-            <option value="camera2">カメラ2</option>
-            <option value="click">クリック</option>
-            <option value="chime">チャイム</option>
-          </select>
-        </label>
-        <label class="settings-select-row">
-          <span>音量</span>
-          <select id="shutterVolumeSelect" onchange="setShutterVolumeSetting(this.value)">
-            <option value="small">小</option>
-            <option value="medium">中</option>
-            <option value="large">大</option>
-          </select>
-        </label>
-      </div>
-      <button class="settings-update-button" type="button" onclick="previewShutterSound()">試聴</button>
-
-      <div class="settings-section-title">📷 写真画質</div>
-
-      <button id="qualityStandardButton" class="quality-option" type="button" onclick="setPhotoQuality('standard')">
-        <span class="quality-dot"></span>
-        <span>標準（3024×2268）</span>
-      </button>
-
-      <button id="qualityHighButton" class="quality-option" type="button" onclick="setPhotoQuality('high')">
-        <span class="quality-dot"></span>
-        <span>高画質（3264×2448）</span>
-      </button>
 
       <div class="settings-credit">撮影音：OtoLogic（CC BY 4.0）</div>
       <button class="settings-close" type="button" onclick="closeSettings()">閉じる</button>
@@ -740,6 +746,7 @@
   <script src="./js/photo-import.js"></script>
   <script src="./js/photo-album.js"></script>
   <script src="./js/photo-viewer.js"></script>
+  <script src="./js/unsent-photo-rescue.js"></script>
   <script src="./js/storage-manager.js"></script>
   <script src="./js/case-cleanup.js"></script>
   <script src="./js/app-version.js"></script>

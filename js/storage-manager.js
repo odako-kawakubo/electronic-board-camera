@@ -189,6 +189,10 @@
         (status.remainingPhotos !== null && status.remainingPhotos < 100);
       if (storageCapacityNotice) storageCapacityNotice.style.display = nearCapacity ? "" : "none";
       if (nearCapacity) {
+        const details = document.getElementById("storageSettingsDetails");
+        if (details) details.open = true;
+      }
+      if (nearCapacity) {
         lines.push("推定空き容量が少なくなっています。送信済みの過去案件を整理してください。");
       }
       if (status.remainingPhotos === null) {

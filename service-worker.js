@@ -1,9 +1,9 @@
 /*
- * v68.3.1 Service Worker
+ * v68.3.2 Service Worker
  * 更新時は起動に必要なコアだけを先に準備し、
  * アイコン・撮影音などは利用時にキャッシュする。
  */
-const APP_CACHE = "electronic-board-camera-v68.3.1-stable";
+const APP_CACHE = "electronic-board-camera-v68.3.2-stable";
 const APP_CACHE_PREFIX = "electronic-board-camera-";
 
 const CORE_FILES = [
@@ -43,6 +43,7 @@ const CORE_FILES = [
   "./js/photo-import.js",
   "./js/photo-album.js",
   "./js/photo-viewer.js",
+  "./js/unsent-photo-rescue.js",
   "./js/storage-manager.js",
   "./js/case-cleanup.js",
   "./js/pwa-controller.js"

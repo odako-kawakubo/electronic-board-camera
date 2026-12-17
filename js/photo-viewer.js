@@ -386,7 +386,7 @@
           showToast("保存しました");
           return true;
         } catch (error) {
-          if (error?.name === "AbortError") return true;
+          if (error?.name === "AbortError") return "cancelled";
           console.warn("ファイル保存ダイアログを使用できませんでした", error);
         }
       }
@@ -401,7 +401,7 @@
           showToast(`${photos.length}枚を保存しました`);
           return true;
         } catch (error) {
-          if (error?.name === "AbortError") return true;
+          if (error?.name === "AbortError") return "cancelled";
           console.warn("フォルダ一括保存を使用できませんでした", error);
         }
       }
@@ -423,18 +423,19 @@
         await new Promise(resolve => setTimeout(resolve, index === photos.length - 1 ? 1500 : 180));
         URL.revokeObjectURL(url);
       }
-      showToast(photos.length === 1 ? "ダウンロードしました" : `${photos.length}枚をダウンロードします`);
+      showToast(photos.length === 1 ? "ダウンロードを開始しました" : `${photos.length}枚のダウンロードを開始しました`);
+      return true;
     }
 
     async function shareOrDownloadPhotos(photos) {
-      if (!photos.length) return;
-
+      if (!photos.length) return false;
+      // Both the normal album and rescue screen use the persisted completed Blob.
       if (!isMobileShareDevice()) {
-        const saved = await savePhotosOnDesktop(photos);
-        if (!saved) downloadPhotosTogether(photos);
-        return;
+        const result = await savePhotosOnDesktop(photos);
+        if (result === "cancelled") return false;
+        if (result) return true;
+        return downloadPhotosTogether(photos);
       }
-
       if (navigator.share && navigator.canShare) {
         try {
           const files = await Promise.all(photos.map(async (photo) => {
@@ -442,24 +443,22 @@
             if (!(blob instanceof Blob)) throw new Error("完成画像を読み込めません");
             return new File([blob], photo.fileName, { type: blob.type || "image/jpeg" });
           }));
-
           if (navigator.canShare({ files })) {
             await navigator.share({
               files,
               title: photos.length === 1 ? photos[0].fileName : `電子看板写真 ${photos.length}枚`
             });
-            showToast("保存 / 共有が完了しました");
-            return;
+            showToast("共有先への受け渡しが完了しました");
+            return true;
           }
         } catch (error) {
-          if (error && error.name === "AbortError") return;
-          console.error(error);
-          showToast("共有できませんでした");
+          if (error?.name === "AbortError") return false;
+          console.warn("ファイル共有に失敗しました。保存へ切り替えます", error);
         }
       }
-
-      downloadPhotosTogether(photos);
+      return downloadPhotosTogether(photos);
     }
+    window.saveCameraPhotos = shareOrDownloadPhotos;
 
     function setupPreviewSwipe() {
       previewOverlay.addEventListener("touchstart", (event) => {

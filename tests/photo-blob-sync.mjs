@@ -10,11 +10,12 @@ const base = {
 };
 let state={...base};
 let uploadCount=0, released=0, failReceipt=false, mutateOnUpload=false;
-let failUploadBeforeSaveOnce=false, failRemoteLookupOnce=false;
+let failUploadBeforeSaveOnce=false, failRemoteLookupOnce=false, simulateConflictOnce=false;
+let includePrimary=true;
 const extraStates=new Map();
 const remote=new Map();
 const PhotoStore={
-  getPhotosByCaseId:async()=>[{...state}, ...[...extraStates.values()].map(photo=>({...photo}))],
+  getPhotosByCaseId:async()=>[...(includePrimary?[{...state}]:[]), ...[...extraStates.values()].map(photo=>({...photo}))],
   getPhotoBlobEntry:async(id,variant)=>({blob:new Blob([variant]),revision:Number(state[variant+"Revision"])}),
   releaseOriginalIfUploaded:async()=>{released++;return true;}
 };
@@ -52,6 +53,7 @@ const client={
     const item={driveId:"D",itemId:"item-"+uploadCount,parentId:folder.itemId,
       name,file:true,blob,webUrl:"https://example.invalid"};
     remote.set(item.itemId,item);
+    if(simulateConflictOnce){simulateConflictOnce=false;const e=new Error("network response reported conflict");e.status=409;throw e;}
     if(mutateOnUpload && name.includes("completed")){
       state={...state,completedRevision:state.completedRevision+1,completedUploadStatus:"pending",
         completedPendingFileName:"",completedPendingItemId:"",completedVerifiedRevision:0};
@@ -142,5 +144,40 @@ mutateOnUpload=true;
 const editedDuring=await api.syncCaseNow("CASE");
 assert.equal(editedDuring.ok,false);
 assert.equal(state.completedUploadStatus,"pending","old upload cannot complete newly edited revision");
-assert.equal(state.completedRevision,4);
-console.log("Blob OneDrive upload, offline-first receipt recovery, remote byte matching, missing/mismatched file, revision guard PASS");
+assert.equal(state.completedRevision,6);
+
+// A 409 can mean that the same upload actually reached OneDrive before the response was lost.
+mutateOnUpload=false;
+includePrimary=false;
+const conflictPhoto={...base,id:"conflict",createdAt:"2026-12-17T09:00:00Z",fileName:"race.jpg",
+  originalRequired:false,originalUploadStatus:"not-applicable",completedRevision:1};
+extraStates.set(conflictPhoto.id,conflictPhoto);
+simulateConflictOnce=true;
+const raced=await api.syncCaseNow("CASE");
+assert.equal(raced.ok,true,"409 with matching bytes is a completed transfer, not a duplicate");
+assert.equal(extraStates.get("conflict").completedUploadStatus,"uploaded");
+assert.equal(extraStates.get("conflict").completedPendingFileName,"");
+extraStates.clear();
+
+// Two photos in one batch: first fails on interrupted connection while second uploads.
+// On the next pass only the first photo is retried, and no completed photo is duplicated.
+const firstPhoto={...base,id:"first",createdAt:"2026-12-17T10:00:00Z",fileName:"first.jpg",
+  originalRequired:false,originalUploadStatus:"not-applicable",completedRevision:1};
+const secondPhoto={...base,id:"second",createdAt:"2026-12-17T10:00:01Z",fileName:"second.jpg",
+  originalRequired:false,originalUploadStatus:"not-applicable",completedRevision:1};
+extraStates.set(firstPhoto.id,firstPhoto);
+extraStates.set(secondPhoto.id,secondPhoto);
+failUploadBeforeSaveOnce=true;
+const partial=await api.syncCaseNow("CASE");
+assert.equal(partial.ok,false,"partial failure must not be reported as all sent");
+assert.equal(partial.failed,1);
+assert.equal(extraStates.get("first").completedUploadStatus,"pending");
+assert.equal(extraStates.get("second").completedUploadStatus,"uploaded");
+const beforeRecover=uploadCount;
+const recovered=await api.syncCaseNow("CASE");
+assert.equal(recovered.ok,true);
+assert.equal(recovered.uploaded,1,"only previously failed first photo should be uploaded");
+assert.equal(uploadCount,beforeRecover+1,"second photo must not be resent");
+assert.equal(extraStates.get("first").completedUploadStatus,"uploaded");
+assert.equal(extraStates.get("second").completedUploadStatus,"uploaded");
+console.log("Blob OneDrive upload, interrupted first photo of batch, receipt recovery, remote byte verification, mismatch and revision guard PASS");

@@ -10,31 +10,47 @@ const base = {
 };
 let state={...base};
 let uploadCount=0, released=0, failReceipt=false, mutateOnUpload=false;
+let failUploadBeforeSaveOnce=false, failRemoteLookupOnce=false;
+const extraStates=new Map();
 const remote=new Map();
 const PhotoStore={
-  getPhotosByCaseId:async()=>[{...state}],
+  getPhotosByCaseId:async()=>[{...state}, ...[...extraStates.values()].map(photo=>({...photo}))],
   getPhotoBlobEntry:async(id,variant)=>({blob:new Blob([variant]),revision:Number(state[variant+"Revision"])}),
   releaseOriginalIfUploaded:async()=>{released++;return true;}
 };
 const PhotoState={
   patchSyncById:async(id,patch,{expected}={})=>{
-    if(expected && state[expected.variant+"Revision"]!==expected.revision)
+    const record=id===state.id ? state : extraStates.get(id);
+    if(!record)return {ok:false,errorMessage:"unknown photo"};
+    if(expected && record[expected.variant+"Revision"]!==expected.revision)
       return {ok:false,errorMessage:"revision mismatch"};
     if(failReceipt && ("completedPendingItemId" in patch)){
       failReceipt=false;return {ok:false,errorMessage:"storage error after upload"};
     }
-    state={...state,...patch};
-    return {ok:true,syncState:{...state}};
+    const next={...record,...patch};
+    if(id===state.id)state=next;else extraStates.set(id,next);
+    return {ok:true,syncState:{...next}};
   },
-  patchById:async(id,patch)=>{state={...state,...patch};return {ok:true};},
+  patchById:async(id,patch)=>{
+    if(id===state.id)state={...state,...patch};
+    else extraStates.set(id,{...extraStates.get(id),...patch});
+    return {ok:true};
+  },
   subscribe:()=>()=>{}
 };
 const client={
-  listDriveChildren:async()=>[],
+  listDriveChildren:async(folder)=>[...remote.values()].filter(item=>item.parentId===folder.itemId),
+  findChildFile:async(folder,name)=>{
+    if(failRemoteLookupOnce){failRemoteLookupOnce=false;throw new Error("network interrupted while reconciling");}
+    return [...remote.values()].find(item=>item.parentId===folder.itemId && item.name===name)||null;
+  },
+  downloadDriveFile:async(item)=>remote.get(item.itemId)?.blob||null,
   uploadDriveFile:async(folder,name,blob)=>{
     assert.ok(blob instanceof Blob);
     uploadCount++;
-    const item={driveId:"D",itemId:"item-"+uploadCount,name,file:true,webUrl:"https://example.invalid"};
+    if(failUploadBeforeSaveOnce){failUploadBeforeSaveOnce=false;throw new Error("network lost before upload");}
+    const item={driveId:"D",itemId:"item-"+uploadCount,parentId:folder.itemId,
+      name,file:true,blob,webUrl:"https://example.invalid"};
     remote.set(item.itemId,item);
     if(mutateOnUpload && name.includes("completed")){
       state={...state,completedRevision:state.completedRevision+1,completedUploadStatus:"pending",
@@ -84,14 +100,47 @@ assert.equal(uncertain.ok,false);
 assert.equal(uploadCount,3);
 assert.ok(state.completedPendingFileName,"pending remote name persisted before uploading");
 assert.equal(state.completedPendingItemId,"");
+failRemoteLookupOnce=true;
+const unverified=await api.syncCaseNow("CASE");
+assert.equal(unverified.ok,false,"network failure during remote verification must keep photo pending");
+assert.equal(uploadCount,3,"no duplicate upload after verification failure");
+assert.equal(state.completedPendingFileName,"completed-v2.jpg","receipt must survive network failure");
 const retried=await api.syncCaseNow("CASE");
-assert.equal(retried.ok,false);
-assert.equal(uploadCount,3,"unknown upload outcome is not blindly sent again");
+assert.equal(retried.ok,true,"matching remote bytes should recover a lost receipt");
+assert.equal(retried.uploaded,1);
+assert.equal(uploadCount,3,"confirmed existing photo must not upload again");
+assert.equal(state.completedUploadStatus,"uploaded");
+assert.equal(state.completedPendingFileName,"");
 state={...state,completedRevision:3,completedVerifiedRevision:0,completedUploadStatus:"pending",
   completedPendingFileName:"",completedPendingItemId:"",fileName:"completed-v3.jpg"};
+failUploadBeforeSaveOnce=true;
+const missingRemote=await api.syncCaseNow("CASE");
+assert.equal(missingRemote.ok,false);
+assert.equal(state.completedPendingFileName,"completed-v3.jpg");
+const beforeRetry=uploadCount;
+const resent=await api.syncCaseNow("CASE");
+assert.equal(resent.ok,true,"confirmed absent remote must be retried");
+assert.equal(resent.uploaded,1);
+assert.equal(uploadCount,beforeRetry+1);
+assert.equal(state.completedUploadStatus,"uploaded");
+state={...state,completedRevision:4,completedVerifiedRevision:0,completedUploadStatus:"pending",
+  completedPendingFileName:"completed-v4.jpg",completedPendingItemId:"",fileName:"completed-v4.jpg"};
+remote.set("other",{driveId:"D",itemId:"other",parentId:"F",name:"completed-v4.jpg",
+  file:true,blob:new Blob(["different bytes"]),webUrl:"https://example.invalid"});
+const beforeCollision=uploadCount;
+const collision=await api.syncCaseNow("CASE");
+assert.equal(collision.ok,false,"different remote file must not be marked as uploaded");
+assert.equal(uploadCount,beforeCollision,"a remote name collision must never overwrite");
+assert.equal(state.completedPendingFileName,"completed-v4.jpg","keep evidence for later recovery");
+remote.delete("other");
+const afterCollision=await api.syncCaseNow("CASE");
+assert.equal(afterCollision.ok,true,"missing previously conflicting file can safely be retried");
+assert.equal(uploadCount,beforeCollision+1);
+state={...state,completedRevision:5,completedVerifiedRevision:0,completedUploadStatus:"pending",
+  completedPendingFileName:"",completedPendingItemId:"",fileName:"completed-v5.jpg"};
 mutateOnUpload=true;
 const editedDuring=await api.syncCaseNow("CASE");
 assert.equal(editedDuring.ok,false);
 assert.equal(state.completedUploadStatus,"pending","old upload cannot complete newly edited revision");
 assert.equal(state.completedRevision,4);
-console.log("Blob OneDrive upload, revision checks, pending receipt recovery safety PASS");
+console.log("Blob OneDrive upload, offline-first receipt recovery, remote byte matching, missing/mismatched file, revision guard PASS");

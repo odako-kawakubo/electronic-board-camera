@@ -16,7 +16,10 @@ const extraStates=new Map();
 const remote=new Map();
 const PhotoStore={
   getPhotosByCaseId:async()=>[...(includePrimary?[{...state}]:[]), ...[...extraStates.values()].map(photo=>({...photo}))],
-  getPhotoBlobEntry:async(id,variant)=>({blob:new Blob([variant]),revision:Number(state[variant+"Revision"])}),
+  getPhotoBlobEntry:async(id,variant)=>{
+    const photo=id===state.id?state:extraStates.get(id);
+    return {blob:new Blob([variant]),revision:Number(photo?.[variant+"Revision"]||0)};
+  },
   releaseOriginalIfUploaded:async()=>{released++;return true;}
 };
 const PhotoState={

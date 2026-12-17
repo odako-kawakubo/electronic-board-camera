@@ -3361,6 +3361,15 @@ body.tutorial-no-dim .tutorial-active-target {
   justify-content: center;
 }
 #unsentPhotoOverlay.show { display: flex; }
+@media (orientation: portrait) {
+  #unsentPhotoOverlay.app-oriented-modal {
+    inset: auto;
+    left: 50%; top: 50%;
+    width: var(--app-vw); height: var(--app-vh);
+    transform: translate(-50%, -50%) rotate(90deg);
+    transform-origin: center center;
+  }
+}
 .unsent-panel {
   box-sizing: border-box;
   width: min(100%, 720px);

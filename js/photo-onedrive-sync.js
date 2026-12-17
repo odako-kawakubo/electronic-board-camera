@@ -17,7 +17,6 @@
   let initialized = false;
   let running = false;
   let cleanupLocked = false;
-  let rerunRequested = false;
   let scheduleTimer = null;
   const liveStates = new Map();
 
@@ -314,7 +313,7 @@
     }
   }
 
-  async function runCaseSync(caseId = "") {
+  async function runCaseSync(caseId = "", photoIds = null) {
     if (navigator.onLine === false) return { ok:false, reason:"offline", uploaded:0 };
     const connection = OneDriveConnection.getState();
     if (!connection?.connected) return { ok:false, reason:"onedrive-unavailable", uploaded:0 };
@@ -331,7 +330,9 @@
       return { ok:false, reason:"case-folder-unavailable", uploaded:0 };
     }
 
+    const selection = Array.isArray(photoIds) ? new Set(photoIds.map(String)) : null;
     const photos = (await PhotoStore.getPhotosByCaseId(session.id))
+      .filter(photo => !selection || selection.has(String(photo.id)))
       .sort((a,b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
 
     const folders = {
@@ -344,49 +345,63 @@
 
     let uploaded = 0;
     let failed = 0;
+    let succeededPhotos = 0;
+    let failedPhotos = 0;
+    const details = [];
     for (const photo of photos) {
-      const plans = await buildVariantPlan(photo, folders);
-      for (const plan of plans) {
-        const result = await uploadVariant(photo, plan);
-        if (result?.uploaded) uploaded += 1;
-        else failed += 1;
+      let photoError = "";
+      let variantUploads = 0;
+      try {
+        const plans = await buildVariantPlan(photo, folders);
+        for (const plan of plans) {
+          const result = await uploadVariant(photo, plan);
+          if (result?.ok) {
+            variantUploads += 1;
+            uploaded += 1;
+          } else {
+            failed += 1;
+            photoError ||= String(result?.error?.message || "OneDrive送信に失敗しました。");
+          }
+        }
+        if (!photoError) await releaseLocalOriginalIfSafe(photo);
+      } catch (error) {
+        failed += 1;
+        photoError = String(error?.message || error);
       }
-      await releaseLocalOriginalIfSafe(photo);
+      if (photoError) failedPhotos += 1;
+      else succeededPhotos += 1;
+      details.push({
+        photoId: String(photo.id),
+        fileName: String(photo.fileName || ""),
+        ok: !photoError,
+        error: photoError,
+        uploaded: variantUploads
+      });
     }
-
-    return { ok: failed === 0, uploaded, failed, caseId: session.id };
+    return { ok: failedPhotos === 0, uploaded, failed, succeededPhotos, failedPhotos, details, caseId: session.id };
   }
 
-
-  let rerunCaseId = "";
-
-  async function drain(caseId = "") {
-    if (cleanupLocked) return { ok:false, reason:"local-cleanup", uploaded:0 };
-    if (running) {
-      rerunRequested = true;
-      if (caseId) rerunCaseId = String(caseId);
-      return { ok:true, reason:"already-running", uploaded:0 };
-    }
-
-    running = true;
-    let lastResult = { ok:true, uploaded:0 };
-    let nextCaseId = String(caseId || "");
-    try {
-      do {
-        rerunRequested = false;
-        rerunCaseId = "";
-        try {
-          lastResult = await runCaseSync(nextCaseId);
-        } catch (error) {
-          console.warn("写真同期を安全に中断しました", error);
-          lastResult = { ok: false, reason: "sync-error", error: String(error?.message || error), uploaded: 0 };
-        }
-        nextCaseId = rerunCaseId;
-      } while (rerunRequested);
-      return lastResult;
-    } finally {
-      running = false;
-    }
+  // Auto and manual sync share one serial queue. A manual request resolves only
+  // after its selected photos have actually been processed.
+  let operationTail = Promise.resolve();
+  let queuedOperations = 0;
+  function drain(caseId = "", photoIds = null) {
+    if (cleanupLocked) return Promise.resolve({ ok:false, reason:"local-cleanup", uploaded:0 });
+    queuedOperations += 1;
+    const run = operationTail.catch(() => {}).then(async () => {
+      if (cleanupLocked) return { ok:false, reason:"local-cleanup", uploaded:0 };
+      running = true;
+      try {
+        return await runCaseSync(caseId, photoIds);
+      } catch (error) {
+        console.warn("写真同期を安全に中断しました", error);
+        return { ok:false, reason:"sync-error", error:String(error?.message || error), uploaded:0 };
+      } finally {
+        running = false;
+      }
+    }).finally(() => { queuedOperations -= 1; });
+    operationTail = run;
+    return run;
   }
 
   function requestSync() {
@@ -418,7 +433,7 @@
     initialize,
     getLiveState,
     beginLocalCleanup: () => {
-      if (running || cleanupLocked) return null;
+      if (running || queuedOperations || cleanupLocked) return null;
       cleanupLocked = true;
       if (scheduleTimer) { clearTimeout(scheduleTimer); scheduleTimer = null; }
       return () => { cleanupLocked = false; requestSync(); };
@@ -426,6 +441,7 @@
     requestSync,
     syncCurrentCaseNow: () => drain(""),
     syncCaseNow: (caseId) => drain(caseId),
+    syncSelectedPhotos: (caseId, photoIds) => drain(String(caseId || ""), Array.isArray(photoIds) ? photoIds.slice() : []),
     getLiveState
   });
 })();

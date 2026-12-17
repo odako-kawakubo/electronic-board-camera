@@ -97,7 +97,9 @@
       showErrorToast("現在の案件を選択してください");
       return;
     }
+    const landscapeSettings = document.getElementById("settingsOverlay")?.classList.contains("app-oriented-modal");
     if (typeof closeSettings === "function") closeSettings();
+    overlay.classList.toggle("app-oriented-modal", Boolean(landscapeSettings));
     activeCaseId = String(session.id);
     selectedIds.clear();
     summary.textContent = "";
@@ -111,7 +113,7 @@
 
   function close() {
     if (busy) return;
-    overlay.classList.remove("show");
+    overlay.classList.remove("show", "app-oriented-modal");
     activeCaseId = "";
     selectedIds.clear();
     visiblePhotos = [];

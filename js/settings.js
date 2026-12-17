@@ -248,24 +248,6 @@
       }
     }
 
-    async function retryOneDriveUploadsFromSettings() {
-      try {
-        if (!OneDriveConnection.getState().connected) {
-          await OneDriveConnection.refresh({ force: true });
-        }
-        const result = await PhotoOneDriveSync.syncCurrentCaseNow();
-        renderCloudSettings();
-        if (result?.ok) {
-          showToast(result.uploaded ? `再送しました（${result.uploaded}件）` : "未送信を再確認しました");
-        } else {
-          showErrorToast("再送できませんでした。接続状態を確認してください");
-        }
-      } catch (error) {
-        console.error("OneDrive手動再送失敗", error);
-        showErrorToast("再送できませんでした");
-      }
-    }
-
     function openSettings() {
       renderPhotoQualitySettings();
       renderShutterSoundSettings();
@@ -300,5 +282,4 @@
     window.setShutterVolumeSetting = setShutterVolumeSetting;
     window.previewShutterSound = previewShutterSound;
     window.reconnectCloudFromSettings = reconnectCloudFromSettings;
-    window.retryOneDriveUploadsFromSettings = retryOneDriveUploadsFromSettings;
     window.saveCurrentCasePhotosEmergency = saveCurrentCasePhotosEmergency;

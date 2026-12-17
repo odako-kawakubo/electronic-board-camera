@@ -168,6 +168,48 @@
     return false;
   }
 
+  // Compare actual bytes, not only file name or size: a name collision must never
+  // turn a different remote photo into a verified upload. Read in bounded chunks.
+  async function sameBlobContents(local, remote) {
+    if (!(local instanceof Blob) || !(remote instanceof Blob) || local.size !== remote.size) return false;
+    const chunkSize = 256 * 1024;
+    for (let offset = 0; offset < local.size; offset += chunkSize) {
+      const [a, b] = await Promise.all([
+        local.slice(offset, offset + chunkSize).arrayBuffer(),
+        remote.slice(offset, offset + chunkSize).arrayBuffer()
+      ]);
+      const left = new Uint8Array(a), right = new Uint8Array(b);
+      if (left.length !== right.length) return false;
+      for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
+    }
+    return true;
+  }
+
+  async function reconcilePendingFileName(photo, plan) {
+    const name = String(photo[plan.pendingFileNameField] || "").trim();
+    if (!name) return false;
+    setLiveState(photo.id, plan.variant, "verifying");
+    // A successful directory listing is required before treating a missing name as
+    // safe to retry. Network failures leave the pending receipt untouched.
+    const existing = await OneDriveClient.findChildFile(plan.folder, name);
+    if (!existing) {
+      await saveUploadPatch(photo, {
+        [plan.pendingFileNameField]: "",
+        [plan.pendingItemIdField]: ""
+      }, plan);
+      return false;
+    }
+    if (!existing.file || !existing.itemId) {
+      throw new Error("OneDrive上の写真を照合できません。端末の写真を保持しました。");
+    }
+    const remoteBlob = await OneDriveClient.downloadDriveFile(existing);
+    if (!(await sameBlobContents(plan.blob, remoteBlob))) {
+      throw new Error("OneDriveに同名の別画像があります。上書き・重複送信を防ぐため停止しました。");
+    }
+    await finalizeVerifiedVariant(photo, plan, existing);
+    return true;
+  }
+
   async function uploadVariant(photo, plan) {
     try {
       if (await recoverPendingUploadedItem(photo, plan)) {
@@ -176,9 +218,9 @@
       }
 
       const blob = plan.blob;
-      if (photo[plan.pendingFileNameField] && !photo[plan.pendingItemIdField]) {
-        // 送信後のitemId保存に失敗した可能性がある。名前衝突の再送は不可。
-        throw new Error("OneDrive送信結果が不明です。重複防止のため自動再送を停止しました。");
+      if (await reconcilePendingFileName(photo, plan)) {
+        setLiveState(photo.id, plan.variant, "");
+        return { ok:true, uploaded:true };
       }
       let candidate = "";
       let attempt = 0;
@@ -205,8 +247,13 @@
           );
         } catch (error) {
           if (error?.status === 409 || error?.code === "GRAPH_CONFLICT") {
+            // The previous request may have succeeded despite a lost response.
+            // Reconcile the exact candidate before considering another name.
+            if (await reconcilePendingFileName(photo, plan)) {
+              setLiveState(photo.id, plan.variant, "");
+              return { ok:true, uploaded:true };
+            }
             candidate = "";
-            await saveUploadPatch(photo, { [plan.pendingFileNameField]: "" }, plan);
             continue;
           }
           throw error;

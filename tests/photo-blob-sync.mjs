@@ -131,7 +131,7 @@ assert.equal(state.completedUploadStatus,"uploaded");
 state={...state,completedRevision:4,completedVerifiedRevision:0,completedUploadStatus:"pending",
   completedPendingFileName:"completed-v4.jpg",completedPendingItemId:"",fileName:"completed-v4.jpg"};
 remote.set("other",{driveId:"D",itemId:"other",parentId:"F",name:"completed-v4.jpg",
-  file:true,blob:new Blob(["different bytes"]),webUrl:"https://example.invalid"});
+  file:true,blob:new Blob(["otherimg!"]),webUrl:"https://example.invalid"});
 const beforeCollision=uploadCount;
 const collision=await api.syncCaseNow("CASE");
 assert.equal(collision.ok,false,"different remote file must not be marked as uploaded");
